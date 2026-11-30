@@ -52,13 +52,23 @@ float4 fragment_main(VertexOutput input) : SV_Target {
     float3 Ca = 0.2 * Kd;
 
     // diffuse
-    float3 Cd = (Kd * E) * (max(0, dot(n, l)));
+    float diffuse_amount = dot(n, l);
+    float3 Cd = (Kd * E) * (diffuse_amount > 0.6 ? 1 : 0);
 
     // specular
     float3 r = reflect(-l, n);
     float3 Cs = float3(0);
-    if (dot(n, l) > 0) Cs = (Ks * E) * pow(max(0, dot(r, v)), exponent);
-    float3 C = Ca + Cd + Cs;
+    float specular_amount = dot(r, v);
 
+    // rim lighting
+    float rim_amount = 1 - dot(v, n);
+    float rim_light = pow(dot(n, l), 0.1);
+    float3 Cr = float3(0);
+
+    if (rim_amount > 0.7 && diffuse_amount > 0.6) Cr = (Ks * E) * 1 * rim_light;
+    else if (dot(n, l) > 0) Cs = (Ks * E) * pow(specular_amount > 0.99 ? 1 : 0, exponent);
+
+    // float3 C = Cr;
+    float3 C = Ca + Cd + Cs + Cr;
     return float4(C, 1.0);
 }
