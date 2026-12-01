@@ -47,28 +47,61 @@ float4 fragment_main(VertexOutput input) : SV_Target {
     // get surface normal
     float3x3 N = normal_matrix;
     float3 n = mul(N, normalize(input.world_normal));
+    float3 C = get_cel_color(l, v, E, n, input);
+    // float3 C = get_photoreal_color(l, v, E, n, input);
+    return float4(C, 1.0);
+}
+
+float3 get_cel_color(float3 l, float3 v, float3 E, float3 n, VertexOutput input) {
+    
+
+    // constants
+    float ambient_amount = 0.4;
+    float diffuse_threshold = 0;
+    float rim_threshold = 0.7;
+    float rim_exponent = 0.1;
+    float specular_threshold = 0.99;
+
+
     // ambient
     float3 Kd = Kd_texture.Sample(Kd_sampler, input.uv).rgb;
-    float3 Ca = 0.2 * Kd;
+    float3 Ca = ambient_amount * Kd;
 
     // diffuse
     float diffuse_amount = dot(n, l);
-    float3 Cd = (Kd * E) * (diffuse_amount > 0.6 ? 1 : 0);
+    float3 Cd = (Kd * E) * (diffuse_amount > diffuse_threshold ? 1 : 0);
 
     // specular
     float3 r = reflect(-l, n);
     float3 Cs = float3(0);
     float specular_amount = dot(r, v);
+    if (dot(n, l) > 0) Cs = (Ks * E) * pow(specular_amount > specular_threshold ? 1 : 0, exponent);
 
     // rim lighting
     float rim_amount = 1 - dot(v, n);
-    float rim_light = pow(dot(n, l), 0.1);
+    float rim_intensity = pow(dot(n, l), rim_exponent);
     float3 Cr = float3(0);
 
-    if (rim_amount > 0.7 && diffuse_amount > 0.6) Cr = (Ks * E) * 1 * rim_light;
-    else if (dot(n, l) > 0) Cs = (Ks * E) * pow(specular_amount > 0.99 ? 1 : 0, exponent);
+    if (rim_amount * rim_intensity > rim_threshold && diffuse_amount > diffuse_threshold) Cr = (Ks * E);
 
     // float3 C = Cr;
     float3 C = Ca + Cd + Cs + Cr;
-    return float4(C, 1.0);
+    return C;
+}
+
+float3 get_photoreal_color(float3 l, float3 v, float3 E, float3 n, VertexOutput input) {
+    
+    // ambient
+    float3 Kd = Kd_texture.Sample(Kd_sampler, input.uv).rgb;
+    float3 Ca = 0.2 * Kd;
+
+    // diffuse
+    float3 Cd = (Kd * E) * (max(0, dot(n, l)));
+
+    // specular
+    float3 r = reflect(-l, n);
+    float3 Cs = float3(0);
+    if (dot(n, l) > 0) Cs = (Ks * E) * pow(max(0, dot(r, v)), exponent);
+    float3 C = Ca + Cd + Cs;
+    return C;
 }
