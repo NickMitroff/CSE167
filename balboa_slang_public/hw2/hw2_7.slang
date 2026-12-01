@@ -47,12 +47,13 @@ float4 fragment_main(VertexOutput input) : SV_Target {
     // get surface normal
     float3x3 N = normal_matrix;
     float3 n = mul(N, normalize(input.world_normal));
-    float3 C = get_cel_color(l, v, E, n, input);
-    // float3 C = get_photoreal_color(l, v, E, n, input);
+    float3 Kd = Kd_texture.Sample(Kd_sampler, input.uv).rgb;
+    float3 C = get_cel_color(l, v, E, n, Kd);
+    // float3 C = get_photoreal_color(l, v, E, n, Kd);
     return float4(C, 1.0);
 }
 
-float3 get_cel_color(float3 l, float3 v, float3 E, float3 n, VertexOutput input) {
+float3 get_cel_color(float3 l, float3 v, float3 E, float3 n, float3 Kd) {
     
 
     // constants
@@ -64,7 +65,6 @@ float3 get_cel_color(float3 l, float3 v, float3 E, float3 n, VertexOutput input)
 
 
     // ambient
-    float3 Kd = Kd_texture.Sample(Kd_sampler, input.uv).rgb;
     float3 Ca = ambient_amount * Kd;
 
     // diffuse
@@ -84,15 +84,14 @@ float3 get_cel_color(float3 l, float3 v, float3 E, float3 n, VertexOutput input)
 
     if (rim_amount * rim_intensity > rim_threshold && diffuse_amount > diffuse_threshold) Cr = (Ks * E);
 
-    // float3 C = Cr;
-    float3 C = Ca + Cd + Cs + Cr;
+    float3 C = Cr;
+    // float3 C = Ca + Cd + Cs + Cr;
     return C;
 }
 
-float3 get_photoreal_color(float3 l, float3 v, float3 E, float3 n, VertexOutput input) {
+float3 get_photoreal_color(float3 l, float3 v, float3 E, float3 n, float3 Kd) {
     
     // ambient
-    float3 Kd = Kd_texture.Sample(Kd_sampler, input.uv).rgb;
     float3 Ca = 0.2 * Kd;
 
     // diffuse

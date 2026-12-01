@@ -62,7 +62,7 @@ void compute_main(uint2 tid : SV_DispatchThreadID,
                                               vertex_normals,
                                               triangles,
                                               bvh_nodes,
-                                              shape_index, normal);
+                                              shape_index, normal, o);
         }
         else contribution = background;
 
@@ -204,8 +204,9 @@ float3 get_color_on_shape_bvh(float3 hit_pos, StructuredBuffer<PointLight> light
                               StructuredBuffer<float3> vertices,
                               StructuredBuffer<float3> vertex_normals,
                               StructuredBuffer<uint3> triangles,
-                              StructuredBuffer<BVHNode> bvh_nodes, int shape_index, float3 normal) {
-    float3 color = float3(0);
+                              StructuredBuffer<BVHNode> bvh_nodes, int shape_index, float3 normal, float3 camera_vec) {
+    float3 color = float3(0); 
+    float3 Kd = shapes[shape_index].Kd;
     // do lighting
     for (int i = 0; i < num_lights; i++) {
         PointLight light = lights[i];
@@ -218,6 +219,7 @@ float3 get_color_on_shape_bvh(float3 hit_pos, StructuredBuffer<PointLight> light
         float3 normal_light = float3(0);
         int shape_index_light = -1;
         float3 light_hit_pos;
+        float3 v = normalize(camera_vec - hit_pos);
         bool light_hit_shape = ray_intersects_shape_bvh(num_shapes, shapes, spheres,
                                                         meshes,
                                                         vertices,
@@ -226,12 +228,47 @@ float3 get_color_on_shape_bvh(float3 hit_pos, StructuredBuffer<PointLight> light
                                                         bvh_nodes,
                                                         d_light, light.position, t_min_light, normal_light, shape_index_light, light_hit_pos);
         if (light_hit_shape && dot(light_hit_pos - hit_pos, light_hit_pos - hit_pos) < EPSILON * EPSILON) {
-            float3 light_color = light.intensity / (t_min_light * t_min_light);
-            float3 Kd = shapes[shape_index].Kd;
+            // float3 light_color = light.intensity / (t_min_light * t_min_light);
+            // float3 Kd = shapes[shape_index].Kd;
 
-            // reflectance = Kdmax(n dot l, 0)
-            color += Kd * light_color * max(dot(normal, -d_light), 0);
+            // // reflectance = Kdmax(n dot l, 0)
+            // color += Kd * light_color * max(dot(normal, -d_light), 0);
+            color += get_cel_color(-d_light, v, normalize(light.intensity), normal, Kd, float3(0.4), 64);
         }
     }
-    return color;
+    return color + Kd * 0.4;
+}
+
+float3 get_cel_color(float3 l, float3 v, float3 E, float3 n, float3 Kd, float3 Ks, float exponent) {
+
+    // constants
+    float ambient_amount = 0.0;
+    float diffuse_threshold = 0;
+    float rim_threshold = 0.7;
+    float rim_exponent = 0.1;
+    float specular_threshold = 0.99;
+
+    // ambient
+    float3 Ca = ambient_amount * Kd;
+
+    // diffuse
+    float diffuse_amount = dot(n, l);
+    float3 Cd = (Kd * E) * (diffuse_amount > diffuse_threshold ? 1 : 0);
+
+    // specular
+    float3 r = reflect(-l, n);
+    float3 Cs = float3(0);
+    float specular_amount = dot(r, v);
+    if (dot(n, l) > 0) Cs = (Ks * E) * pow(specular_amount > specular_threshold ? 1 : 0, exponent);
+
+    // rim lighting
+    float rim_amount = 1 - dot(v, n);
+    float rim_intensity = pow(dot(n, l), rim_exponent);
+    float3 Cr = float3(0);
+
+    if (rim_amount * rim_intensity > rim_threshold && diffuse_amount > diffuse_threshold) Cr = (Ks * E);
+
+    // float3 C = Cr;
+    float3 C = Ca + Cd + Cs + Cr;
+    return C;
 }
