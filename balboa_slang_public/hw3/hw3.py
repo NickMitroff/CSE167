@@ -258,6 +258,8 @@ def hw3_6(args):
     # Allocate the image depth buffer
     depth_buffer = spy.Tensor.empty(
             slang_device, shape=(args.width * args.height,), dtype='float')
+    curvature_buffer = spy.Tensor.empty(
+            slang_device, shape=(args.width * args.height,), dtype='float')
 
     def update_scene(t,
                      bindings,
@@ -296,6 +298,7 @@ def hw3_6(args):
             command_encoder=command_encoder,
             image=img,
             depth_buffer = depth_buffer.storage,
+            curvature_buffer = curvature_buffer.storage,
             **bindings,
         )
 
@@ -303,6 +306,7 @@ def hw3_6(args):
             thread_count=[args.width, args.height, 1],
             command_encoder=command_encoder,
             depth_buffer = depth_buffer.storage,
+            curvature_buffer = curvature_buffer.storage,
             image=img,
             **bindings,
         )

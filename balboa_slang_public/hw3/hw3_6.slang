@@ -17,13 +17,15 @@ void compute_main(uint2 tid : SV_DispatchThreadID,
                   uniform int num_lights,
                   uniform int max_depth,
                   RWTexture2D<float4> image,
-                  RWStructuredBuffer<float> depth_buffer) {
+                  RWStructuredBuffer<float> depth_buffer,
+                  RWStructuredBuffer<float> curvature_buffer) {
     uint width, height;
     image.GetDimensions(width, height);
     if (tid.x >= width || tid.y >= height) {
         return;
     }
     depth_buffer[tid.x * height + tid.y] = 0xffffffff;
+    curvature_buffer[tid.x * height + tid.y] = 0xffffffff;
     float plane_width = tan(radians(camera.fov_x) / 2.0);
 
     float2 p = float2(tid.x + 0.5, tid.y + 0.5);
@@ -59,14 +61,14 @@ void compute_main(uint2 tid : SV_DispatchThreadID,
         if (found_shape) {
             found_any_shape = true;
             // outline method #1: use the variations in image depth
-            // depth_buffer[tid.x * height + tid.y] = -hit_pos.z;
+            depth_buffer[tid.x * height + tid.y] = -hit_pos.z;
             contribution = get_color_on_shape_bvh(hit_pos, lights, num_lights, num_shapes, shapes, spheres,
                                               meshes,
                                               vertices,
                                               vertex_normals,
                                               triangles,
                                               bvh_nodes,
-                                              shape_index, normal, o, depth_buffer, tid, height);
+                                              shape_index, normal, o, depth_buffer, curvature_buffer, tid, height);
         }
         else contribution = background;
 
@@ -209,7 +211,7 @@ float3 get_color_on_shape_bvh(float3 hit_pos, StructuredBuffer<PointLight> light
                               StructuredBuffer<float3> vertex_normals,
                               StructuredBuffer<uint3> triangles,
                               StructuredBuffer<BVHNode> bvh_nodes, int shape_index, float3 normal, float3 camera_vec,
-                              RWStructuredBuffer<float> depth_buffer, uint2 tid, uint height) {
+                              RWStructuredBuffer<float> depth_buffer, RWStructuredBuffer<float> curvature_buffer, uint2 tid, uint height) {
     float3 color = float3(0); 
     float3 Kd = shapes[shape_index].Kd;
     // do lighting
@@ -229,7 +231,7 @@ float3 get_color_on_shape_bvh(float3 hit_pos, StructuredBuffer<PointLight> light
         // if (dot(normal, v) < 0.3) return float3(0, 0, 0);
 
         // outline method #2: use the light in Lambertian shading model
-        depth_buffer[tid.x * height + tid.y] = dot(normal, v);
+        curvature_buffer[tid.x * height + tid.y] = dot(normal, v);
         bool light_hit_shape = ray_intersects_shape_bvh(num_shapes, shapes, spheres,
                                                         meshes,
                                                         vertices,
@@ -287,11 +289,13 @@ float3 get_cel_color(float3 l, float3 v, float3 E, float3 n, float3 Kd, float3 K
 [numthreads(8, 8, 1)]
 void outline(uint2 tid: SV_DispatchThreadID,
              RWStructuredBuffer<float> depth_buffer,
+             RWStructuredBuffer<float> curvature_buffer,
              RWTexture2D<float4> image) {
     uint width, height;
 
     int neighbor_offset = 1;
     float depth_diff_threshold = 0.4;
+    float curvature_threshold = 0.25;
     image.GetDimensions(width, height);
     if (tid.x >= width || tid.y >= height) {
         return;
@@ -306,24 +310,33 @@ void outline(uint2 tid: SV_DispatchThreadID,
     bool4 neighbors = bool4(has_left_neighbor, has_right_neighbor, has_bottom_neighbor, has_top_neighbor);
 
     bool draw_outline = false;
-    if (check_neighbors(1, depth_buffer, depth_diff_threshold, depth, flat_position, height, neighbors) &&
-        check_neighbors(2, depth_buffer, depth_diff_threshold, depth, flat_position, height, neighbors))
-        draw_outline = true;
+
+    // we do 2 checks - one for suggestive contours, then another for variations in image depth
+    // if either check is true, then we draw the outline
+    if (check_curvature_buffer(curvature_buffer, curvature_threshold, flat_position)) draw_outline = true;
+    else if (check_depth_buffer(1, depth_buffer, depth_diff_threshold, depth, flat_position, height, neighbors) &&
+             check_depth_buffer(2, depth_buffer, depth_diff_threshold, depth, flat_position, height, neighbors))
+    draw_outline = true;
     if (draw_outline) image[tid] = float4(0, 0, 0, 1);
 
     // image[tid] = float4(depth, depth, depth, 1);
 }
 
-bool check_neighbors(int neighbor_offset, RWStructuredBuffer<float> depth_buffer, float depth_diff_threshold, float depth, uint flat_position, uint height, bool4 neighbors) {
+// this one checks suggestive contours
+bool check_curvature_buffer(RWStructuredBuffer<float> curvatureBuffer, float curvature_threshold, uint flat_position) {
     bool draw_outline = false;
-    if (neighbors.x && abs(depth) < depth_diff_threshold) draw_outline = true;
-    else if (neighbors.y && abs(depth) < depth_diff_threshold) draw_outline = true;
-    else if (neighbors.z && abs(depth) < depth_diff_threshold) draw_outline = true;
-    else if (neighbors.w && abs(depth) < depth_diff_threshold) draw_outline = true;
-    // if (neighbors.x && abs(depth - depth_buffer[flat_position - neighbor_offset * height]) > depth_diff_threshold) draw_outline = true;
-    // else if (neighbors.y && abs(depth - depth_buffer[flat_position + neighbor_offset * height]) > depth_diff_threshold) draw_outline = true;
-    // else if (neighbors.z && abs(depth - depth_buffer[flat_position - neighbor_offset]) > depth_diff_threshold) draw_outline = true;
-    // else if (neighbors.w && abs(depth - depth_buffer[flat_position + neighbor_offset]) > depth_diff_threshold) draw_outline = true;
+    if (curvatureBuffer[flat_position] < curvature_threshold) draw_outline = true;
+    return draw_outline;
+}
+
+
+// and this one checks variations in image depth
+bool check_depth_buffer(int neighbor_offset, RWStructuredBuffer<float> depth_buffer, float depth_diff_threshold, float depth, uint flat_position, uint height, bool4 neighbors) {
+    bool draw_outline = false;
+    if (neighbors.x && abs(depth - depth_buffer[flat_position - neighbor_offset * height]) > depth_diff_threshold) draw_outline = true;
+    else if (neighbors.y && abs(depth - depth_buffer[flat_position + neighbor_offset * height]) > depth_diff_threshold) draw_outline = true;
+    else if (neighbors.z && abs(depth - depth_buffer[flat_position - neighbor_offset]) > depth_diff_threshold) draw_outline = true;
+    else if (neighbors.w && abs(depth - depth_buffer[flat_position + neighbor_offset]) > depth_diff_threshold) draw_outline = true;
 
     return draw_outline;
 }
