@@ -84,8 +84,8 @@ float3 get_cel_color(float3 l, float3 v, float3 E, float3 n, float3 Kd) {
 
     if (rim_amount * rim_intensity > rim_threshold && diffuse_amount > diffuse_threshold) Cr = (Ks * E);
 
-    float3 C = Cr;
-    // float3 C = Ca + Cd + Cs + Cr;
+    // float3 C = Cr;
+    float3 C = Ca + Cd + Cs + Cr;
     return C;
 }
 

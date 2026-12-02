@@ -16,12 +16,14 @@ void compute_main(uint2 tid : SV_DispatchThreadID,
                   StructuredBuffer<PointLight> lights,
                   uniform int num_lights,
                   uniform int max_depth,
-                  RWTexture2D<float4> image) {
+                  RWTexture2D<float4> image,
+                  RWStructuredBuffer<float> depth_buffer) {
     uint width, height;
     image.GetDimensions(width, height);
     if (tid.x >= width || tid.y >= height) {
         return;
     }
+    depth_buffer[tid.x * height + tid.y] = 0xffffffff;
     float plane_width = tan(radians(camera.fov_x) / 2.0);
 
     float2 p = float2(tid.x + 0.5, tid.y + 0.5);
@@ -56,13 +58,15 @@ void compute_main(uint2 tid : SV_DispatchThreadID,
 
         if (found_shape) {
             found_any_shape = true;
+            // outline method #1: use the variations in image depth
+            // depth_buffer[tid.x * height + tid.y] = -hit_pos.z;
             contribution = get_color_on_shape_bvh(hit_pos, lights, num_lights, num_shapes, shapes, spheres,
                                               meshes,
                                               vertices,
                                               vertex_normals,
                                               triangles,
                                               bvh_nodes,
-                                              shape_index, normal, o);
+                                              shape_index, normal, o, depth_buffer, tid, height);
         }
         else contribution = background;
 
@@ -204,7 +208,8 @@ float3 get_color_on_shape_bvh(float3 hit_pos, StructuredBuffer<PointLight> light
                               StructuredBuffer<float3> vertices,
                               StructuredBuffer<float3> vertex_normals,
                               StructuredBuffer<uint3> triangles,
-                              StructuredBuffer<BVHNode> bvh_nodes, int shape_index, float3 normal, float3 camera_vec) {
+                              StructuredBuffer<BVHNode> bvh_nodes, int shape_index, float3 normal, float3 camera_vec,
+                              RWStructuredBuffer<float> depth_buffer, uint2 tid, uint height) {
     float3 color = float3(0); 
     float3 Kd = shapes[shape_index].Kd;
     // do lighting
@@ -220,6 +225,11 @@ float3 get_color_on_shape_bvh(float3 hit_pos, StructuredBuffer<PointLight> light
         int shape_index_light = -1;
         float3 light_hit_pos;
         float3 v = normalize(camera_vec - hit_pos);
+
+        // if (dot(normal, v) < 0.3) return float3(0, 0, 0);
+
+        // outline method #2: use the light in Lambertian shading model
+        depth_buffer[tid.x * height + tid.y] = dot(normal, v);
         bool light_hit_shape = ray_intersects_shape_bvh(num_shapes, shapes, spheres,
                                                         meshes,
                                                         vertices,
@@ -228,12 +238,12 @@ float3 get_color_on_shape_bvh(float3 hit_pos, StructuredBuffer<PointLight> light
                                                         bvh_nodes,
                                                         d_light, light.position, t_min_light, normal_light, shape_index_light, light_hit_pos);
         if (light_hit_shape && dot(light_hit_pos - hit_pos, light_hit_pos - hit_pos) < EPSILON * EPSILON) {
-            // float3 light_color = light.intensity / (t_min_light * t_min_light);
+            float3 light_color = light.intensity / (t_min_light * t_min_light);
             // float3 Kd = shapes[shape_index].Kd;
 
             // // reflectance = Kdmax(n dot l, 0)
             // color += Kd * light_color * max(dot(normal, -d_light), 0);
-            color += get_cel_color(-d_light, v, normalize(light.intensity), normal, Kd, float3(0.4), 64);
+            color += get_cel_color(-d_light, v, light_color, normal, Kd, float3(0.4), 64) / num_lights;
         }
     }
     return color + Kd * 0.4;
@@ -271,4 +281,49 @@ float3 get_cel_color(float3 l, float3 v, float3 E, float3 n, float3 Kd, float3 K
     // float3 C = Cr;
     float3 C = Ca + Cd + Cs + Cr;
     return C;
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void outline(uint2 tid: SV_DispatchThreadID,
+             RWStructuredBuffer<float> depth_buffer,
+             RWTexture2D<float4> image) {
+    uint width, height;
+
+    int neighbor_offset = 1;
+    float depth_diff_threshold = 0.4;
+    image.GetDimensions(width, height);
+    if (tid.x >= width || tid.y >= height) {
+        return;
+    }
+    uint flat_position = tid.x * height + tid.y;
+    float depth = depth_buffer[flat_position];
+
+    bool has_left_neighbor = tid.x >= neighbor_offset;
+    bool has_right_neighbor = tid.x < width - neighbor_offset;
+    bool has_bottom_neighbor = tid.y >= neighbor_offset;
+    bool has_top_neighbor = tid.y < height - neighbor_offset;
+    bool4 neighbors = bool4(has_left_neighbor, has_right_neighbor, has_bottom_neighbor, has_top_neighbor);
+
+    bool draw_outline = false;
+    if (check_neighbors(1, depth_buffer, depth_diff_threshold, depth, flat_position, height, neighbors) &&
+        check_neighbors(2, depth_buffer, depth_diff_threshold, depth, flat_position, height, neighbors))
+        draw_outline = true;
+    if (draw_outline) image[tid] = float4(0, 0, 0, 1);
+
+    // image[tid] = float4(depth, depth, depth, 1);
+}
+
+bool check_neighbors(int neighbor_offset, RWStructuredBuffer<float> depth_buffer, float depth_diff_threshold, float depth, uint flat_position, uint height, bool4 neighbors) {
+    bool draw_outline = false;
+    if (neighbors.x && abs(depth) < depth_diff_threshold) draw_outline = true;
+    else if (neighbors.y && abs(depth) < depth_diff_threshold) draw_outline = true;
+    else if (neighbors.z && abs(depth) < depth_diff_threshold) draw_outline = true;
+    else if (neighbors.w && abs(depth) < depth_diff_threshold) draw_outline = true;
+    // if (neighbors.x && abs(depth - depth_buffer[flat_position - neighbor_offset * height]) > depth_diff_threshold) draw_outline = true;
+    // else if (neighbors.y && abs(depth - depth_buffer[flat_position + neighbor_offset * height]) > depth_diff_threshold) draw_outline = true;
+    // else if (neighbors.z && abs(depth - depth_buffer[flat_position - neighbor_offset]) > depth_diff_threshold) draw_outline = true;
+    // else if (neighbors.w && abs(depth - depth_buffer[flat_position + neighbor_offset]) > depth_diff_threshold) draw_outline = true;
+
+    return draw_outline;
 }
