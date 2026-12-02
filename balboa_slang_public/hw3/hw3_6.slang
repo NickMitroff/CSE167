@@ -212,8 +212,9 @@ float3 get_color_on_shape_bvh(float3 hit_pos, StructuredBuffer<PointLight> light
                               StructuredBuffer<uint3> triangles,
                               StructuredBuffer<BVHNode> bvh_nodes, int shape_index, float3 normal, float3 camera_vec,
                               RWStructuredBuffer<float> depth_buffer, RWStructuredBuffer<float> curvature_buffer, uint2 tid, uint height) {
-    float3 color = float3(0); 
+    float3 color = float3(0);
     float3 Kd = shapes[shape_index].Kd;
+    bool is_in_shadow = true;
     // do lighting
     for (int i = 0; i < num_lights; i++) {
         PointLight light = lights[i];
@@ -246,9 +247,12 @@ float3 get_color_on_shape_bvh(float3 hit_pos, StructuredBuffer<PointLight> light
             // // reflectance = Kdmax(n dot l, 0)
             // color += Kd * light_color * max(dot(normal, -d_light), 0);
             color += get_cel_color(-d_light, v, light_color, normal, Kd, float3(0.4), 64) / num_lights;
+            is_in_shadow = false;
         }
     }
-    return color + Kd * 0.4;
+    float ambient = 0.4;
+    if (is_in_shadow && (tid.x + tid.y) % 8 < 3) ambient /= 2;
+    return color + Kd * ambient;
 }
 
 float3 get_cel_color(float3 l, float3 v, float3 E, float3 n, float3 Kd, float3 Ks, float exponent) {
@@ -319,7 +323,7 @@ void outline(uint2 tid: SV_DispatchThreadID,
     draw_outline = true;
     if (draw_outline) image[tid] = float4(0, 0, 0, 1);
 
-    // image[tid] = float4(depth, depth, depth, 1);
+    // image[tid] = float4(depth / 10, depth / 10, depth / 10, 1);
 }
 
 // this one checks suggestive contours
