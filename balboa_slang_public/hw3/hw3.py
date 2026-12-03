@@ -260,7 +260,7 @@ def hw3_6(args):
             slang_device, shape=(args.width * args.height,), dtype='float')
     curvature_buffer = spy.Tensor.empty(
             slang_device, shape=(args.width * args.height,), dtype='float')
-
+    
     def update_scene(t,
                      bindings,
                      scene,

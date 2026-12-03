@@ -20,6 +20,8 @@ def parse_triangle_mesh(filename):
 
     else:
         with open(filename) as f:
+            print("loading mesh...")
+            print(filename)
             mesh = json.load(f)
 
         vertices = np.array(mesh['vertices'], dtype=np.float32)
@@ -37,7 +39,62 @@ def parse_triangle_mesh(filename):
             vertex_normals = np.asarray(
                 tri_mesh.vertex_normals, dtype=np.float32)
 
-    return vertices, faces, vertex_normals
+    max = np.finfo(np.float32).max
+    min = np.finfo(np.float32).min
+    mins = np.full(len(vertices), fill_value=max)
+    maxs = np.full(len(vertices), fill_value=min)
+    min_principal_directions = np.full(shape=(len(vertices), 3), fill_value=0.222)
+    max_principal_directions = np.full(shape=(len(vertices), 3), fill_value=0.111)
+
+    def get_curvature(v1, v2):
+        n1 = vertex_normals[v1]
+        n2 = vertex_normals[v2]
+        p1 = vertices[v1]
+        p2 = vertices[v2]
+
+        length = np.dot(p2 - p1, p2 - p1)
+        return np.dot(n2 - n1, p2 - p1) / length
+
+    def test_curvature(c, v1, v2):
+
+        p1 = vertices[v1]
+        p2 = vertices[v2]
+
+        if c < mins[v1]:
+            mins[v1] = c
+            min_principal_directions[v1] = p2 - p1
+
+        if c > maxs[v1]:
+            maxs[v1] = c
+            max_principal_directions[v1] = p2 - p1
+
+        if c < mins[v2]:
+            mins[v2] = c
+            min_principal_directions[v2] = p1 - p2
+
+        if c > maxs[v2]:
+            maxs[v2] = c
+            max_principal_directions[v2] = p1 - p2
+
+    for i in range(len(vertices)):
+        v1 = faces[i][0]
+        v2 = faces[i][1]
+        v3 = faces[i][2]
+        c1 = get_curvature(v1, v2)
+        c2 = get_curvature(v1, v3)
+        c3 = get_curvature(v2, v3)
+
+        test_curvature(c1, v1, v2)
+        test_curvature(c2, v1, v3)
+        test_curvature(c3, v2, v3)
+
+
+    print("min:")
+    print(min_principal_directions[0])
+            
+
+
+    return vertices, faces, vertex_normals, min_principal_directions, max_principal_directions
 
 def compose_transformations(transformations):
     """
@@ -264,6 +321,9 @@ def upload_scene(filename, module, slang_device, use_bvh = False):
     triangles_list = []
     bvh_nodes = []
 
+    min_principal_directions_list = []
+    max_principal_directions_list = []
+
     vertex_offset = 0
     triangle_offset = 0
 
@@ -272,7 +332,7 @@ def upload_scene(filename, module, slang_device, use_bvh = False):
     for mesh_data in scene.get('meshes', []):
         mesh_filename = os.path.join(
             scene_dir, mesh_data['filename'])
-        vertices, faces, vertex_normals = \
+        vertices, faces, vertex_normals, min_principal_directions, max_principal_directions = \
             parse_triangle_mesh(mesh_filename)
 
         # Construct the BVH and reorder triangles
@@ -295,6 +355,11 @@ def upload_scene(filename, module, slang_device, use_bvh = False):
         normals_list.append(vertex_normals)
         triangles_list.append(faces)
 
+        min_principal_directions_list.append(min_principal_directions)
+        max_principal_directions_list.append(max_principal_directions)
+
+
+
         vertex_offset += len(vertices)
         triangle_offset += len(faces)
 
@@ -303,11 +368,17 @@ def upload_scene(filename, module, slang_device, use_bvh = False):
         vertices = np.concatenate(vertices_list).astype(np.float32)
         normals = np.concatenate(normals_list).astype(np.float32)
         triangles = np.concatenate(triangles_list).astype(np.uint32)
+
+        min_principals = np.concatenate(min_principal_directions).astype(np.float32)
+        max_principals = np.concatenate(max_principal_directions).astype(np.float32)
     else:
         # Use dummy entries if the scene has no meshes
         vertices = np.zeros((1, 3), dtype=np.float32)
         normals = np.zeros((1, 3), dtype=np.float32)
         triangles = np.zeros((1, 3), dtype=np.uint32)
+
+        min_principals = np.zeros((1, 3), dtype=np.float32)
+        max_principals = np.zeros((1, 3), dtype=np.float32)
 
     # Parse object instances.
     spheres = []
@@ -342,7 +413,6 @@ def upload_scene(filename, module, slang_device, use_bvh = False):
     lights = scene['lights']
 
     max_depth = scene.get('max_depth', 20)
-
     bindings = {
         'background': spy.float3(background),
         'camera': camera,
@@ -357,6 +427,10 @@ def upload_scene(filename, module, slang_device, use_bvh = False):
             slang_device, vertices, 'float3'),
         'vertex_normals': buffer.structured_typed_buffer_from_numpy(
             slang_device, normals, 'float3'),
+        'min_principal_directions': buffer.structured_typed_buffer_from_numpy(
+            slang_device, min_principals, 'float3'),
+        'max_principal_directions': buffer.structured_typed_buffer_from_numpy(
+            slang_device, max_principals, 'float3'),
         'triangles': buffer.structured_typed_buffer_from_numpy(
             slang_device, triangles, 'uint3'),
         'bvh_nodes': buffer.create_structured_buffer(

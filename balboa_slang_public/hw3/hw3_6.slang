@@ -18,7 +18,9 @@ void compute_main(uint2 tid : SV_DispatchThreadID,
                   uniform int max_depth,
                   RWTexture2D<float4> image,
                   RWStructuredBuffer<float> depth_buffer,
-                  RWStructuredBuffer<float> curvature_buffer) {
+                  RWStructuredBuffer<float> curvature_buffer,
+                  StructuredBuffer<float3> min_principal_directions,
+                  StructuredBuffer<float3> max_principal_directions) {
     uint width, height;
     image.GetDimensions(width, height);
     if (tid.x >= width || tid.y >= height) {
@@ -50,13 +52,20 @@ void compute_main(uint2 tid : SV_DispatchThreadID,
         float3 normal;
         float3 hit_pos;
         int shape_index;
+
+        float3 min_principal;
+        float3 max_principal;
+
         bool found_shape = ray_intersects_shape_bvh(num_shapes, shapes, spheres,
                                                 meshes,
                                                 vertices,
                                                 vertex_normals,
                                                 triangles, 
                                                 bvh_nodes,
-                                                d, o, t_min, normal, shape_index, hit_pos);
+                                                min_principal_directions,
+                                                max_principal_directions,
+                                                d, o, t_min, normal, shape_index, hit_pos,
+                                                min_principal, max_principal);
 
         if (found_shape) {
             found_any_shape = true;
@@ -68,6 +77,8 @@ void compute_main(uint2 tid : SV_DispatchThreadID,
                                               vertex_normals,
                                               triangles,
                                               bvh_nodes,
+                                              min_principal_directions,
+                                              max_principal_directions,
                                               shape_index, normal, o, depth_buffer, curvature_buffer, tid, height);
         }
         else contribution = background;
@@ -93,12 +104,18 @@ bool ray_intersects_shape_bvh(uniform int num_shapes, StructuredBuffer<Shape> sh
                           StructuredBuffer<float3> vertex_normals,
                           StructuredBuffer<uint3> triangles,
                           StructuredBuffer<BVHNode> bvh_nodes,
-                          float3 d, float3 o, out float t_min, out float3 normal, out int shape_index, out float3 hit_pos) {
+                          StructuredBuffer<float3> min_principal_directions,
+                          StructuredBuffer<float3> max_principal_directions,
+                          float3 d, float3 o, out float t_min, out float3 normal, out int shape_index, out float3 hit_pos,
+                          out float3 min_principal, out float3 max_principal) {
     bool found_shape = false;
     t_min = float.maxValue;
     normal = float3(1);
     shape_index = -1;
     hit_pos = float3(0);
+
+    min_principal = float3(0);
+    max_principal = float3(0);
 
     for (int i = 0; i < num_shapes; i++) {
         Shape shape = shapes[i];
@@ -193,6 +210,20 @@ bool ray_intersects_shape_bvh(uniform int num_shapes, StructuredBuffer<Shape> sh
                             normal = normalize(mul(transpose(world_to_obj_3x3), normal));
                             found_shape = true;
                             hit_pos = xform_pt(shape.obj_to_world, o_t + t_min * d_t);
+
+                            float3 m0 = min_principal_directions[tri.x];
+                            float3 m1 = min_principal_directions[tri.y];
+                            float3 m2 = min_principal_directions[tri.z];
+
+                            float3 x0 = max_principal_directions[tri.x];
+                            float3 x1 = max_principal_directions[tri.y];
+                            float3 x2 = max_principal_directions[tri.z];
+
+                            min_principal = normalize((1 - b[1] - b[2]) * m0 + b[1] * m1 + b[2] * m2);
+                            min_principal = normalize(mul(transpose(world_to_obj_3x3), min_principal));
+
+                            max_principal = normalize((1 - b[1] - b[2]) * x0 + b[1] * x1 + b[2] * x2);
+                            max_principal = normalize(mul(transpose(world_to_obj_3x3), max_principal));
                         }
                     }
                 }
@@ -210,11 +241,17 @@ float3 get_color_on_shape_bvh(float3 hit_pos, StructuredBuffer<PointLight> light
                               StructuredBuffer<float3> vertices,
                               StructuredBuffer<float3> vertex_normals,
                               StructuredBuffer<uint3> triangles,
-                              StructuredBuffer<BVHNode> bvh_nodes, int shape_index, float3 normal, float3 camera_vec,
+                              StructuredBuffer<BVHNode> bvh_nodes,
+                              StructuredBuffer<float3> min_principal_directions,
+                              StructuredBuffer<float3> max_principal_directions,
+                              int shape_index, float3 normal, float3 camera_vec,
                               RWStructuredBuffer<float> depth_buffer, RWStructuredBuffer<float> curvature_buffer, uint2 tid, uint height) {
     float3 color = float3(0);
     float3 Kd = shapes[shape_index].Kd;
     bool is_in_shadow = true;
+
+    float3 min_principal = float3(0);
+    float3 max_principal = float3(0);
     // do lighting
     for (int i = 0; i < num_lights; i++) {
         PointLight light = lights[i];
@@ -229,6 +266,7 @@ float3 get_color_on_shape_bvh(float3 hit_pos, StructuredBuffer<PointLight> light
         float3 light_hit_pos;
         float3 v = normalize(camera_vec - hit_pos);
 
+
         // if (dot(normal, v) < 0.3) return float3(0, 0, 0);
 
         // outline method #2: use the light in Lambertian shading model
@@ -239,7 +277,10 @@ float3 get_color_on_shape_bvh(float3 hit_pos, StructuredBuffer<PointLight> light
                                                         vertex_normals,
                                                         triangles,
                                                         bvh_nodes,
-                                                        d_light, light.position, t_min_light, normal_light, shape_index_light, light_hit_pos);
+                                                        min_principal_directions,
+                                                        max_principal_directions,
+                                                        d_light, light.position, t_min_light, normal_light, shape_index_light, light_hit_pos, 
+                                                        min_principal, max_principal);
         if (light_hit_shape && dot(light_hit_pos - hit_pos, light_hit_pos - hit_pos) < EPSILON * EPSILON) {
             float3 light_color = light.intensity / (t_min_light * t_min_light);
             // float3 Kd = shapes[shape_index].Kd;
@@ -251,8 +292,9 @@ float3 get_color_on_shape_bvh(float3 hit_pos, StructuredBuffer<PointLight> light
         }
     }
     float ambient = 0.4;
-    if (is_in_shadow && (tid.x + tid.y) % 8 < 3) ambient /= 2;
-    return color + Kd * ambient;
+    // if (abs(dot(max_principal, float3(1))) % 1 < 0.2) ambient /= -1;
+    // return color + Kd * ambient;
+    return abs(min_principal); // <--- enable this for cool tie-dye like effect
 }
 
 float3 get_cel_color(float3 l, float3 v, float3 E, float3 n, float3 Kd, float3 Ks, float exponent) {
