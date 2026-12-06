@@ -47,59 +47,118 @@ def parse_triangle_mesh(filename):
     min_principal_directions = np.full(shape=(len(vertices), 3), fill_value=0.001)
     max_principal_directions = np.full(shape=(len(vertices), 3), fill_value=0.001)
 
-    def get_curvature(v1, v2):
-        n1 = vertex_normals[v1]
-        n2 = vertex_normals[v2]
-        p1 = vertices[v1]
-        p2 = vertices[v2]
+    U = np.zeros(shape=(len(vertices), 3))
+    V = np.zeros(shape=(len(vertices), 3))
 
-        length = np.dot(p2 - p1, p2 - p1)
-        return np.dot(n2 - n1, p2 - p1) / length
+    for i in range(len(vertices)):
+        if np.abs(vertex_normals[i][0]) > 0.99:
+            u = np.cross(vertex_normals[i], [0, 1, 0])
+        else:
+            u = np.cross(vertex_normals[i], [1, 0, 0])
+        u = u / np.linalg.norm(u)
+        U[i] = u
 
-    def test_curvature(c, v1, v2):
-
-        p1 = vertices[v1]
-        p2 = vertices[v2]
-
-        if v1 == 0 or v2 == 0:
-            print(f"c: {c}, mins[0]: {mins[0]}, p1: {p1}, p2: {p2}")
-
-
-        if c < mins[v1]:
-            mins[v1] = c
-            min_principal_directions[v1] = p2 - p1
-
-        if c > maxs[v1]:
-            maxs[v1] = c
-            max_principal_directions[v1] = p2 - p1
-
-        if c < mins[v2]:
-            mins[v2] = c
-            min_principal_directions[v2] = p1 - p2
-            if v2 == 0:
-                print(f"set min: {min_principal_directions[v2]}, vec: {p1 - p2}")
-
-        if c > maxs[v2]:
-            maxs[v2] = c
-            max_principal_directions[v2] = p1 - p2
+        V[i] = np.cross(vertex_normals[i], U[i])
+    
+    II = np.zeros(shape=(len(vertices), 2, 2))
+    W = np.zeros(len(vertices))
 
     for face in faces:
-        v1 = face[0]
-        v2 = face[1]
-        v3 = face[2]
-        c1 = get_curvature(v1, v2)
-        c2 = get_curvature(v1, v3)
-        c3 = get_curvature(v2, v3)
+        v0 = face[0]
+        v1 = face[1]
+        v2 = face[2]
 
-        test_curvature(c1, v1, v2)
-        test_curvature(c2, v1, v3)
-        test_curvature(c3, v2, v3)
+        p0 = vertices[v0]
+        p1 = vertices[v1]
+        p2 = vertices[v2]
+
+        e0 = p2 - p1
+        e1 = p0 - p2
+        e2 = p1 - p0
+
+        area = 0.5 * np.linalg.norm(np.cross(e0, e1))
+        # skip degenerate triangles
+        if area == 0: 
+            continue
+        w = area / 3
+        
+        n0 = vertex_normals[v0]
+        n1 = vertex_normals[v1]
+        n2 = vertex_normals[v2]
+
+        dn0 = n2 - n1
+        dn1 = n0 - n2
+        dn2 = n1 - n0
+
+        nf = np.cross(e0, e1) / np.linalg.norm(np.cross(e0, e1))
+
+        # the coordinate system based in the tangent plane of this triangle
+        uf = e0 / np.linalg.norm(e0)
+        vf = np.cross(nf, uf)
+
+        uk = [np.dot(e0, uf), np.dot(e1, uf), np.dot(e2, uf)]
+        vk = [np.dot(e0, vf), np.dot(e1, vf), np.dot(e2, vf)]
+        duk = [np.dot(dn0, uf), np.dot(dn1, uf), np.dot(dn2, uf)]
+        dvk = [np.dot(dn0, vf), np.dot(dn1, vf), np.dot(dn2, vf)]
+
+        # we want to solve for the derivative of the surface, 
+        # which Rusinekiewicz does by solving for the "second fundamental tensor"
+        # Multiplying this tensor by any vector in the tangent plane
+        # gives us the derivative of the normal in that direction (which is also a vector in the tangent plane)
+        # But, since we computed those vectors already, we can instead use them to solve for the tensor:
+        M = np.empty(shape=(3,3))
+        for i in range(len(uk)):
+            M += [
+                [uk[i] * uk[i], uk[i] * vk[i], 0],
+                [uk[i] * vk[i], uk[i] * uk[i] + vk[i] * vk[i], uk[i] * vk[i]],
+                [0, uk[i] * vk[i], vk[i] * vk[i]]
+            ]
+        r = np.empty(shape=(3,1))
+        for i in range(len(uk)):
+            r += [
+                [uk[i] * duk[i]],
+                [vk[i] * duk[i] + uk[i] * dvk[i]],
+                [vk[i] * dvk[i]]
+            ]
+
+        af, bf, cf = np.linalg.solve(M, r)
+        
+
+        # now, for each vertex, we express the tensor in that vertex's tangent plane
+        # we stored the tangent vectors in uk and vk
+        # we also want to weight each vertex's contribution to the principal curve directions
+        # based on the area of the triangle
+        for i in face:
+            N = vertex_normals[i]
+            U_prime = U[i] - np.dot(U[i], nf) * (N + nf) / (1 + np.dot(N, nf))
+            V_prime = V[i] - np.dot(V[i], nf) * (N + nf) / (1 + np.dot(N, nf))
+            c1 = np.dot(U_prime, uf)
+            s1 = np.dot(U_prime, vf)
+            c2 = np.dot(V_prime, uf)
+            s2 = np.dot(V_prime, vf)
+
+            a = af * c1 * c1 + 2 * bf * c1 * s1 + cf * s1 * s1
+            b = af * c1 * c2 + bf * (c1 * s2 + s1 * c2) + cf * s1 * s2
+            c = af * c2 * c2 + 2 * bf * c2 * s2 + cf * s2 * s2
+
+            II[i] += np.array([[a, b], [b, c]]).reshape(2, 2) * w
+            W[i] += w
 
 
-    print("min:")
-    print(min_principal_directions[0])
-            
-
+    # now that we've computed the tensor II for each vertex
+    # by adding each face's contribution,
+    # we can use the eigenvectors of the tensor to get the principal curvature directions
+    for i in range(len(vertices)):
+        if W[i] == 0:
+            continue
+        tensor = II[i] / W[i]
+        vals, vecs = np.linalg.eigh(tensor)
+        # numpy eigh returns the vectors as columns, not rows, so we have to be careful with how we index vecs
+        # we also need to convert the 2D eigenvectors back into 3D tangent space
+        X_min = vecs[0, 0] * U[i] + vecs[1, 0] * V[i]
+        X_max = vecs[0, 1] * U[i] + vecs[1, 1] * V[i]
+        min_principal_directions[i] = X_min[0]
+        max_principal_directions[i] = X_max[0]
 
     return vertices, faces, vertex_normals, min_principal_directions, max_principal_directions
 

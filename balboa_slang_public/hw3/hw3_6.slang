@@ -82,7 +82,8 @@ void compute_main(uint2 tid : SV_DispatchThreadID,
                                               shape_index, normal, o, depth_buffer, curvature_buffer, tid, height);
         }
         else contribution = background;
-        if (abs(dot(max_principal, hit_pos)) % 1 < 0.4) contribution *= -1;
+        contribution = abs(max_principal);
+        // if (abs(dot(max_principal, hit_pos)) % 1 < 0.4) contribution *= 0;
         // else if (abs(dot(min_principal, hit_pos)) % 1 < 0.4) contribution *= -1;
 
         color += throughput * contribution;
@@ -207,13 +208,15 @@ bool ray_intersects_shape_bvh(uniform int num_shapes, StructuredBuffer<Shape> sh
                             float3 n1 = vertex_normals[tri.y];
                             float3 n2 = vertex_normals[tri.z];
 
-                            normal = normalize((1 - b[1] - b[2]) * n0 + b[1] * n1 + b[2] * n2);
+                            normal = normalize(b[0] * n0 + b[1] * n1 + b[2] * n2);
                             float3x3 world_to_obj_3x3 = float3x3(shape.world_to_obj);
                             float3x3 obj_to_world_3x3 = float3x3(shape.obj_to_world);
                             normal = normalize(mul(transpose(world_to_obj_3x3), normal));
                             found_shape = true;
                             hit_pos = xform_pt(shape.obj_to_world, o_t + t_min * d_t);
-
+                            
+                            // use barycentric coordinates to interpolate the 
+                            // minimum/maximum principals at this position
                             float3 m0 = min_principal_directions[tri.x];
                             float3 m1 = min_principal_directions[tri.y];
                             float3 m2 = min_principal_directions[tri.z];
@@ -222,10 +225,18 @@ bool ray_intersects_shape_bvh(uniform int num_shapes, StructuredBuffer<Shape> sh
                             float3 x1 = max_principal_directions[tri.y];
                             float3 x2 = max_principal_directions[tri.z];
 
-                            float3 min_vector = mul(obj_to_world_3x3, (1 - b[1] - b[2]) * m0 + b[1] * m1 + b[2] * m2);
+                            if (dot(m0, m1) < 0) m1 *= -1;
+                            if (dot(m0, m2) < 0) m2 *= -1;
+
+                            if (dot(x0, x1) < 0) x1 *= -1;
+                            if (dot(x0, x2) < 0) x2 *= -1;
+
+                            float3 min_vector = b[0] * m0 + b[1] * m1 + b[2] * m2;
+                            min_vector = mul(obj_to_world_3x3, min_vector);
                             min_principal = normalize(min_vector - dot(min_vector, normal) * normal);
 
-                            float3 max_vector = mul(obj_to_world_3x3, (1 - b[1] - b[2]) * x0 + b[1] * x1 + b[2] * x2);
+                            float3 max_vector = b[0] * x0 + b[1] * x1 + b[2] * x2;
+                            max_vector = mul(obj_to_world_3x3, max_vector);
                             max_principal = normalize(max_vector - dot(max_vector, normal) * normal);
                         }
                     }
