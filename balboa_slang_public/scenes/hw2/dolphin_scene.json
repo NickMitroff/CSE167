@@ -55,9 +55,7 @@
         }
       ],
       "material": {
-        "texture": "texture_0.png",
-        "Ks": [0.11, 0.11, 0.11],
-        "exponent": 30.0
+        "texture": "texture_0.png"
       }
     }
   ]

@@ -5,6 +5,7 @@ import math
 import os
 import slangpy as spy
 import trimesh
+from PIL import Image
 
 SPHERE = 0  # Must match Slang's ShapeType in hw3_common.slang
 TRIANGLE_MESH = 1
@@ -390,6 +391,8 @@ def upload_scene(filename, module, slang_device, use_bvh = False):
     min_principal_directions_list = []
     max_principal_directions_list = []
 
+
+
     vertex_offset = 0
     triangle_offset = 0
 
@@ -478,6 +481,49 @@ def upload_scene(filename, module, slang_device, use_bvh = False):
 
     lights = scene['lights']
 
+    def create_Kd_texture(slang_device, material, scene_dir):
+            if 'texture' in material:
+                filename = os.path.join(scene_dir, material['texture'])
+                rgba = np.asarray(
+                    Image.open(filename).convert('RGBA'),
+                    dtype=np.uint8)
+            else:
+                color = material['Kd']
+                rgba = np.array(
+                    [[[*color, 1.0]]], dtype=np.float32)
+                rgba = np.uint8(np.round(np.clip(rgba, 0, 1) * 255))
+    
+            height, width = rgba.shape[:2]
+    
+            return slang_device.create_texture(
+                width=width,
+                height=height,
+                format=spy.Format.rgba8_unorm_srgb,
+                usage=spy.TextureUsage.shader_resource,
+                data=np.array(rgba, dtype=np.uint8, copy=True, order='C').ravel()
+            )
+
+    def get_uvs(mesh_dir):
+        with open(os.path.join(os.path.dirname(filename), mesh_dir)) as f:
+            mesh_data = json.load(f)
+            uvs = np.asarray(mesh_data['vertex_uvs'], dtype=np.float32)
+            return buffer.structured_typed_buffer_from_numpy(
+                        slang_device, uvs, 'float2')
+        
+    
+    Kd_textures = [
+            create_Kd_texture(slang_device,
+                                mesh['material'],
+                                os.path.dirname(filename))
+            for mesh in scene['meshes']
+        ]
+
+    texture_uvs = [
+        get_uvs(mesh['filename'])
+        for mesh in scene['meshes']
+    ]
+
+
     max_depth = scene.get('max_depth', 20)
     bindings = {
         'background': spy.float3(background),
@@ -504,7 +550,9 @@ def upload_scene(filename, module, slang_device, use_bvh = False):
         'lights': buffer.create_structured_buffer(
             slang_device, module.PointLight, lights),
         'num_lights': len(lights),
-        'max_depth': max_depth
+        'max_depth': max_depth,
+        'Kd_texture': Kd_textures[0],
+        'vertex_uvs': texture_uvs[0]
     }
 
     return bindings, scene, shapes

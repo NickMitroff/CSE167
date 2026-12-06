@@ -260,6 +260,22 @@ def hw3_6(args):
             slang_device, shape=(args.width * args.height,), dtype='float')
     curvature_buffer = spy.Tensor.empty(
             slang_device, shape=(args.width * args.height,), dtype='float')
+
+    
+    
+    Kd_sampler = slang_device.create_sampler()
+
+    # You can uncomment this code to disable interpolation
+    # With interpolation on, my characters will look blurry
+    # since they have low-res textures:
+    
+    Kd_sampler = slang_device.create_sampler(
+        min_filter=spy.TextureFilteringMode.point,
+        mag_filter=spy.TextureFilteringMode.point,
+        mip_filter=spy.TextureFilteringMode.point,
+    )
+
+    
     
     def update_scene(t,
                      bindings,
@@ -299,6 +315,7 @@ def hw3_6(args):
             image=img,
             depth_buffer = depth_buffer.storage,
             curvature_buffer = curvature_buffer.storage,
+            Kd_sampler = Kd_sampler,
             **bindings,
         )
 
