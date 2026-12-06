@@ -43,8 +43,9 @@ def parse_triangle_mesh(filename):
     min = np.finfo(np.float32).min
     mins = np.full(len(vertices), fill_value=max)
     maxs = np.full(len(vertices), fill_value=min)
-    min_principal_directions = np.full(shape=(len(vertices), 3), fill_value=0.222)
-    max_principal_directions = np.full(shape=(len(vertices), 3), fill_value=0.111)
+    # initial values need to be floats, not ints, otherwise it breaks
+    min_principal_directions = np.full(shape=(len(vertices), 3), fill_value=0.001)
+    max_principal_directions = np.full(shape=(len(vertices), 3), fill_value=0.001)
 
     def get_curvature(v1, v2):
         n1 = vertex_normals[v1]
@@ -60,6 +61,10 @@ def parse_triangle_mesh(filename):
         p1 = vertices[v1]
         p2 = vertices[v2]
 
+        if v1 == 0 or v2 == 0:
+            print(f"c: {c}, mins[0]: {mins[0]}, p1: {p1}, p2: {p2}")
+
+
         if c < mins[v1]:
             mins[v1] = c
             min_principal_directions[v1] = p2 - p1
@@ -71,15 +76,17 @@ def parse_triangle_mesh(filename):
         if c < mins[v2]:
             mins[v2] = c
             min_principal_directions[v2] = p1 - p2
+            if v2 == 0:
+                print(f"set min: {min_principal_directions[v2]}, vec: {p1 - p2}")
 
         if c > maxs[v2]:
             maxs[v2] = c
             max_principal_directions[v2] = p1 - p2
 
-    for i in range(len(vertices)):
-        v1 = faces[i][0]
-        v2 = faces[i][1]
-        v3 = faces[i][2]
+    for face in faces:
+        v1 = face[0]
+        v2 = face[1]
+        v3 = face[2]
         c1 = get_curvature(v1, v2)
         c2 = get_curvature(v1, v3)
         c3 = get_curvature(v2, v3)
@@ -369,8 +376,8 @@ def upload_scene(filename, module, slang_device, use_bvh = False):
         normals = np.concatenate(normals_list).astype(np.float32)
         triangles = np.concatenate(triangles_list).astype(np.uint32)
 
-        min_principals = np.concatenate(min_principal_directions).astype(np.float32)
-        max_principals = np.concatenate(max_principal_directions).astype(np.float32)
+        min_principals = np.concatenate(min_principal_directions_list).astype(np.float32)
+        max_principals = np.concatenate(max_principal_directions_list).astype(np.float32)
     else:
         # Use dummy entries if the scene has no meshes
         vertices = np.zeros((1, 3), dtype=np.float32)

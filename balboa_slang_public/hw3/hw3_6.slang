@@ -82,6 +82,8 @@ void compute_main(uint2 tid : SV_DispatchThreadID,
                                               shape_index, normal, o, depth_buffer, curvature_buffer, tid, height);
         }
         else contribution = background;
+        if (abs(dot(max_principal, hit_pos)) % 1 < 0.4) contribution *= -1;
+        // else if (abs(dot(min_principal, hit_pos)) % 1 < 0.4) contribution *= -1;
 
         color += throughput * contribution;
         if (found_shape) {
@@ -207,6 +209,7 @@ bool ray_intersects_shape_bvh(uniform int num_shapes, StructuredBuffer<Shape> sh
 
                             normal = normalize((1 - b[1] - b[2]) * n0 + b[1] * n1 + b[2] * n2);
                             float3x3 world_to_obj_3x3 = float3x3(shape.world_to_obj);
+                            float3x3 obj_to_world_3x3 = float3x3(shape.obj_to_world);
                             normal = normalize(mul(transpose(world_to_obj_3x3), normal));
                             found_shape = true;
                             hit_pos = xform_pt(shape.obj_to_world, o_t + t_min * d_t);
@@ -219,11 +222,11 @@ bool ray_intersects_shape_bvh(uniform int num_shapes, StructuredBuffer<Shape> sh
                             float3 x1 = max_principal_directions[tri.y];
                             float3 x2 = max_principal_directions[tri.z];
 
-                            min_principal = normalize((1 - b[1] - b[2]) * m0 + b[1] * m1 + b[2] * m2);
-                            min_principal = normalize(mul(transpose(world_to_obj_3x3), min_principal));
+                            float3 min_vector = mul(obj_to_world_3x3, (1 - b[1] - b[2]) * m0 + b[1] * m1 + b[2] * m2);
+                            min_principal = normalize(min_vector - dot(min_vector, normal) * normal);
 
-                            max_principal = normalize((1 - b[1] - b[2]) * x0 + b[1] * x1 + b[2] * x2);
-                            max_principal = normalize(mul(transpose(world_to_obj_3x3), max_principal));
+                            float3 max_vector = mul(obj_to_world_3x3, (1 - b[1] - b[2]) * x0 + b[1] * x1 + b[2] * x2);
+                            max_principal = normalize(max_vector - dot(max_vector, normal) * normal);
                         }
                     }
                 }
@@ -293,8 +296,8 @@ float3 get_color_on_shape_bvh(float3 hit_pos, StructuredBuffer<PointLight> light
     }
     float ambient = 0.4;
     // if (abs(dot(max_principal, float3(1))) % 1 < 0.2) ambient /= -1;
-    // return color + Kd * ambient;
-    return abs(min_principal); // <--- enable this for cool tie-dye like effect
+    return color + Kd * ambient;
+    // return abs(min_principal); // <--- enable this for cool tie-dye like effect
 }
 
 float3 get_cel_color(float3 l, float3 v, float3 E, float3 n, float3 Kd, float3 Ks, float exponent) {
