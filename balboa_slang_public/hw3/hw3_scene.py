@@ -533,9 +533,9 @@ def upload_scene(filename, module, slang_device, use_bvh = False):
             return buffer.structured_typed_buffer_from_numpy(
                         slang_device, uvs, 'float2')
 
-    Kd_textures = [0, 0]
-    texture_uvs = [0]
+    
     if 'material' in scene:
+        has_texture = True
         Kd_textures = create_Kd_texture(slang_device,
                                     scene['material'],
                                     os.path.dirname(filename))
@@ -545,7 +545,8 @@ def upload_scene(filename, module, slang_device, use_bvh = False):
             get_uvs(mesh['filename'])
             for mesh in scene['meshes']
         ]
-
+    else: 
+        has_texture = False
 
     max_depth = scene.get('max_depth', 20)
     bindings = {
@@ -574,9 +575,17 @@ def upload_scene(filename, module, slang_device, use_bvh = False):
             slang_device, module.PointLight, lights),
         'num_lights': len(lights),
         'max_depth': max_depth,
-        'Kd_texture': Kd_textures[0],
-        'hatching_texture': Kd_textures[1],
-        'vertex_uvs': texture_uvs[0]
+        'has_texture': has_texture
     }
+
+    if has_texture:
+        bindings.update({
+            'Kd_texture': Kd_textures[0],
+            'hatching_texture': Kd_textures[1],
+            'vertex_uvs': texture_uvs[0] 
+        })
+        # bindings['Kd_texture'] = Kd_textures[0],
+        # bindings['hatching_texture'] = Kd_textures[1],
+        # bindings['vertex_uvs'] = texture_uvs[0],
 
     return bindings, scene, shapes
