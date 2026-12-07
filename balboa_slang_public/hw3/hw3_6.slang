@@ -29,6 +29,7 @@ struct scene_info {
     Texture2D<float4> hatching_texture;
     SamplerState Kd_sampler;
     StructuredBuffer<float2> vertex_uvs;
+    bool has_texture;
 };
 
 [shader("compute")]
@@ -55,7 +56,8 @@ void compute_main(uint2 tid: SV_DispatchThreadID,
                   Texture2D<float4> Kd_texture,
                   Texture2D<float4> hatching_texture,
                   SamplerState Kd_sampler,
-                  StructuredBuffer<float2> vertex_uvs) {
+                  StructuredBuffer<float2> vertex_uvs,
+                  uniform bool has_texture) {
     uint width, height;
     image.GetDimensions(width, height);
     if (tid.x >= width || tid.y >= height) {
@@ -80,6 +82,7 @@ void compute_main(uint2 tid: SV_DispatchThreadID,
     scene.hatching_texture = hatching_texture;
     scene.Kd_sampler = Kd_sampler;
     scene.vertex_uvs = vertex_uvs;
+    scene.has_texture = has_texture;
 
     depth_buffer[tid.x * height + tid.y] = 0xffffffff;
     curvature_buffer[tid.x * height + tid.y] = 0xffffffff;
@@ -288,7 +291,9 @@ float3 get_color_on_shape_bvh(scene_info scene,
     float2 uv1 = scene.vertex_uvs[hit.tri_vertices[1]];
     float2 uv2 = scene.vertex_uvs[hit.tri_vertices[2]];
     float2 uv = uv0 * b[0] + uv1 * b[1] + uv2 * b[2];
-    float3 Kd = scene.Kd_texture.Sample(scene.Kd_sampler, uv).rgb;
+    float3 Kd;
+    if (scene.has_texture) Kd = scene.Kd_texture.Sample(scene.Kd_sampler, uv).rgb;
+    else Kd = scene.shapes[hit.shape_index].Kd;
     
 
     bool is_in_shadow = true;
@@ -318,13 +323,20 @@ float3 get_color_on_shape_bvh(scene_info scene,
         }
 
         float3 light_color = normalize(light.intensity);
-        // color += get_cel_color(-d_light, v, light_color, hit.normal, Kd, float3(0.4), 64) / scene.num_lights;
-        color += Kd;
+        if (!scene.has_texture) color += get_cel_color(-d_light, v, light_color, hit.normal, Kd, float3(0.4), 64) / scene.num_lights;
+        else color += Kd;
     }
-    if (is_in_shadow) {
-        // return float3(0, 1, 0);
-        color *= sample_curvature_stripes_uv(uv * 3, hit, scene);
+    if (scene.has_texture) {
+        if (is_in_shadow) {
+            // return float3(0, 1, 0);
+            color *= sample_curvature_stripes_uv(uv * 3, hit, scene);
+        }
     }
+    else {
+        float ambient = 0.8;
+        color += Kd * ambient;
+    }
+    
     return color;
     // return abs(hit.min_principal); // <--- enable this for cool tie-dye like effect
 }
