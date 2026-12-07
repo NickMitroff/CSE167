@@ -26,6 +26,7 @@ struct scene_info {
     StructuredBuffer<float3> min_principal_directions;
     StructuredBuffer<float3> max_principal_directions;
     Texture2D<float4> Kd_texture;
+    Texture2D<float4> hatching_texture;
     SamplerState Kd_sampler;
     StructuredBuffer<float2> vertex_uvs;
 };
@@ -52,6 +53,7 @@ void compute_main(uint2 tid: SV_DispatchThreadID,
                   StructuredBuffer<float3> min_principal_directions,
                   StructuredBuffer<float3> max_principal_directions,
                   Texture2D<float4> Kd_texture,
+                  Texture2D<float4> hatching_texture,
                   SamplerState Kd_sampler,
                   StructuredBuffer<float2> vertex_uvs) {
     uint width, height;
@@ -75,6 +77,7 @@ void compute_main(uint2 tid: SV_DispatchThreadID,
     scene.min_principal_directions = min_principal_directions;
     scene.max_principal_directions = max_principal_directions;
     scene.Kd_texture = Kd_texture;
+    scene.hatching_texture = hatching_texture;
     scene.Kd_sampler = Kd_sampler;
     scene.vertex_uvs = vertex_uvs;
 
@@ -286,8 +289,7 @@ float3 get_color_on_shape_bvh(scene_info scene,
     float2 uv2 = scene.vertex_uvs[hit.tri_vertices[2]];
     float2 uv = uv0 * b[0] + uv1 * b[1] + uv2 * b[2];
     float3 Kd = scene.Kd_texture.Sample(scene.Kd_sampler, uv).rgb;
-    return Kd;
-
+    
 
     bool is_in_shadow = true;
 
@@ -308,19 +310,58 @@ float3 get_color_on_shape_bvh(scene_info scene,
         ray_intersect_output light_hit;
         bool light_hit_shape = ray_intersects_shape_bvh(scene, d_light, light.position, light_hit);
         if (light_hit_shape && dot(light_hit.hit_pos - hit.hit_pos, light_hit.hit_pos - hit.hit_pos) < EPSILON * EPSILON) {
-            float3 light_color = light.intensity / (light_hit.t_min * light_hit.t_min);
             // float3 Kd = scene.shapes[hit.shape_index].Kd;
 
             // // reflectance = Kdmax(n dot l, 0)
             // color += Kd * light_color * max(dot(hit.normal, -d_light), 0);
-            color += get_cel_color(-d_light, v, light_color, hit.normal, Kd, float3(0.4), 64) / scene.num_lights;
             is_in_shadow = false;
         }
+
+        float3 light_color = normalize(light.intensity);
+        // color += get_cel_color(-d_light, v, light_color, hit.normal, Kd, float3(0.4), 64) / scene.num_lights;
+        color += Kd;
     }
-    float ambient = 0.4;
-    // if (abs(dot(hit.max_principal, float3(1))) % 1 < 0.2) ambient /= -1;
-    return color + Kd * ambient;
+    if (is_in_shadow) {
+        // return float3(0, 1, 0);
+        color *= sample_curvature_stripes_uv(uv * 3, hit, scene);
+    }
+    return color;
     // return abs(hit.min_principal); // <--- enable this for cool tie-dye like effect
+}
+
+float3 sample_curvature_stripes_uv(float2 uv, ray_intersect_output hit, scene_info scene) {
+    float2 p_grid = uv;
+    float2 f = frac(p_grid);
+    float2 s = f * f * (3.0 - 2.0 * f);
+
+    float2 dir_u = uv * hit.max_principal.xy;      // along max curvature
+    float2 dir_v = float2(-dir_u.y, dir_u.x); // perpendicular (90 deg)
+
+    float3 accum = float3(0.0);
+    float total_weight = 0.0;
+
+    for (int dy = 0; dy <= 1; dy++) {
+        float wy = (dy == 0) ? (1.0 - s.y) : s.y;
+        for (int dx = 0; dx <= 1; dx++) {
+            float wx = (dx == 0) ? (1.0 - s.x) : s.x;
+
+            float w = wx * wy;
+            w = w * w;
+
+            float2 offset = (f - float2(dx, dy));
+
+            // Horizontal stripes in Kd_texture (swap dir_u / dir_v for vertical)
+            float2 tex_uv = float2(
+                dot(offset, dir_u),
+                dot(offset, dir_v)
+            );
+
+            accum += scene.hatching_texture.SampleLevel(scene.Kd_sampler, tex_uv, 0).rgb * w;
+            total_weight += w;
+        }
+    }
+
+    return accum / max(total_weight, 1e-6);
 }
 
 float3 get_cel_color(float3 l, float3 v, float3 E, float3 n, float3 Kd, float3 Ks, float exponent) {
@@ -398,7 +439,7 @@ void outline(uint2 tid: SV_DispatchThreadID,
 bool check_curvature_buffer(RWStructuredBuffer<float> curvatureBuffer, float curvature_threshold, uint flat_position) {
     bool draw_outline = false;
     if (curvatureBuffer[flat_position] < curvature_threshold) draw_outline = true;
-    return draw_outline;
+    return false;
 }
 
 

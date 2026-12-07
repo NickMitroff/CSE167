@@ -494,8 +494,8 @@ def upload_scene(filename, module, slang_device, use_bvh = False):
                 rgba = np.uint8(np.round(np.clip(rgba, 0, 1) * 255))
     
             height, width = rgba.shape[:2]
-    
-            return slang_device.create_texture(
+
+            main_tex = slang_device.create_texture(
                 width=width,
                 height=height,
                 format=spy.Format.rgba8_unorm_srgb,
@@ -503,25 +503,48 @@ def upload_scene(filename, module, slang_device, use_bvh = False):
                 data=np.array(rgba, dtype=np.uint8, copy=True, order='C').ravel()
             )
 
+            if 'hatching_texture' in material:
+                filename = os.path.join(scene_dir, material['hatching_texture'])
+                rgba = np.asarray(
+                    Image.open(filename).convert('RGBA'),
+                    dtype=np.uint8)
+            else:
+                color = material['hatching_Kd']
+                rgba = np.array(
+                    [[[*color, 1.0]]], dtype=np.float32)
+                rgba = np.uint8(np.round(np.clip(rgba, 0, 1) * 255))
+
+            height, width = rgba.shape[:2]
+
+            hatching_tex = slang_device.create_texture(
+                width=width,
+                height=height,
+                format=spy.Format.rgba8_unorm_srgb,
+                usage=spy.TextureUsage.shader_resource,
+                data=np.array(rgba, dtype=np.uint8, copy=True, order='C').ravel()
+            )
+    
+            return [main_tex, hatching_tex]
+
     def get_uvs(mesh_dir):
         with open(os.path.join(os.path.dirname(filename), mesh_dir)) as f:
             mesh_data = json.load(f)
             uvs = np.asarray(mesh_data['vertex_uvs'], dtype=np.float32)
             return buffer.structured_typed_buffer_from_numpy(
                         slang_device, uvs, 'float2')
-        
-    
-    Kd_textures = [
-            create_Kd_texture(slang_device,
-                                mesh['material'],
-                                os.path.dirname(filename))
+
+    Kd_textures = [0, 0]
+    texture_uvs = [0]
+    if 'material' in scene:
+        Kd_textures = create_Kd_texture(slang_device,
+                                    scene['material'],
+                                    os.path.dirname(filename))
+            
+
+        texture_uvs = [
+            get_uvs(mesh['filename'])
             for mesh in scene['meshes']
         ]
-
-    texture_uvs = [
-        get_uvs(mesh['filename'])
-        for mesh in scene['meshes']
-    ]
 
 
     max_depth = scene.get('max_depth', 20)
@@ -552,6 +575,7 @@ def upload_scene(filename, module, slang_device, use_bvh = False):
         'num_lights': len(lights),
         'max_depth': max_depth,
         'Kd_texture': Kd_textures[0],
+        'hatching_texture': Kd_textures[1],
         'vertex_uvs': texture_uvs[0]
     }
 
