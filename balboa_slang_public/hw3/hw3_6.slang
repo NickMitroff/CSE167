@@ -9,6 +9,8 @@ struct ray_intersect_output {
     float3 min_principal;
     float3 max_principal;
     uint3 tri_vertices;
+    float2 uv;
+    float2 max_principal_uv;
 };
 
 struct scene_info {
@@ -265,11 +267,61 @@ bool ray_intersects_shape_bvh(scene_info scene,
                             min_vector = mul(obj_to_world_3x3, min_vector);
                             output.min_principal = normalize(min_vector - dot(min_vector, output.normal) * output.normal);
 
-                            float3 max_vector = b[0] * x0 + b[1] * x1 + b[2] * x2;
-                            max_vector = mul(obj_to_world_3x3, max_vector);
+                            float3 max_vector_obj = b[0] * x0 + b[1] * x1 + b[2] * x2;
+                            float3 max_vector = mul(obj_to_world_3x3, max_vector_obj);
                             output.max_principal = normalize(max_vector - dot(max_vector, output.normal) * output.normal);
 
                             output.tri_vertices = tri;
+                            
+                            // we have everything we need to get the UV data, which is used
+                            // on textured meshes to do texture sampling
+                            if (scene.has_texture) {
+
+                                float2 uv0 = scene.vertex_uvs[output.tri_vertices[0]];
+                                float2 uv1 = scene.vertex_uvs[output.tri_vertices[1]];
+                                float2 uv2 = scene.vertex_uvs[output.tri_vertices[2]];
+                                output.uv = b[0] * uv0 + b[1] * uv1 + b[2] * uv2;
+
+                                // to draw hatching lines, we want to convert the 
+                                // 3D principal curvature directions into the uv space, which is 2D
+                                
+                                // we compute two vectors, T = derivative of position p with respect to u
+                                // and B = derivative of p with respect to v
+
+                                // for edges e1, e2,
+                                // e1 = (uv1.x - uv0.x) * T + (uv1.y - uv0.y) * B
+                                // e2 = (uv2.x - uv0.x) * T + (uv2.y - uv0.y) * B
+                                // we already know e1, e2, uv1, and uv2, so T and B are the unknowns
+                                // then we can use linear algebra to solve for T and B
+                                // (we can make a 2x2 matrix and use the shortcut for inverting 2x2 matrices)
+
+
+                                float3 e1 = p1 - p0;
+                                float3 e2 = p2 - p0;
+                                float2 duv1 = uv1 - uv0;
+                                float2 duv2 = uv2 - uv0;
+                                float det = duv1.x * duv2.y - duv2.x * duv1.y;
+
+                                float2 dir_uv = float2(1.0, 0.0);
+                                // the matrix gotta be invertible (determinant != 0)
+                                if (abs(det) > 0.000001) {
+                                    // the shortcut I mentioned
+                                    float3 T = (duv2.y * e1 - duv1.y * e2) / det;
+                                    float3 B = (-duv2.x * e1 + duv1.x * e2) / det;
+
+
+                                    // this is important! we use object space instead of world space,
+                                    // so that scaling the object doesn't mess with anything
+                                    float3 max_obj = normalize(max_vector_obj - dot(max_vector_obj, normal) * normal);
+                                    // now we can convert the principal curvature into the uv space coordinates:
+                                    float2 proj = float2(dot(max_obj, T), dot(max_obj, B));
+                                    dir_uv = normalize(proj);
+                                    
+                                }
+                                output.max_principal_uv = dir_uv; 
+                                
+
+                            }
                         }
                     }
                 }
@@ -287,10 +339,7 @@ float3 get_color_on_shape_bvh(scene_info scene,
                               uint2 tid, uint height) {
     float3 color = float3(0);
     float3 b = hit.b;
-    float2 uv0 = scene.vertex_uvs[hit.tri_vertices[0]];
-    float2 uv1 = scene.vertex_uvs[hit.tri_vertices[1]];
-    float2 uv2 = scene.vertex_uvs[hit.tri_vertices[2]];
-    float2 uv = uv0 * b[0] + uv1 * b[1] + uv2 * b[2];
+    float2 uv = hit.uv;
     float3 Kd;
     if (scene.has_texture) Kd = scene.Kd_texture.Sample(scene.Kd_sampler, uv).rgb;
     else Kd = scene.shapes[hit.shape_index].Kd;
@@ -316,51 +365,57 @@ float3 get_color_on_shape_bvh(scene_info scene,
         bool light_hit_shape = ray_intersects_shape_bvh(scene, d_light, light.position, light_hit);
         if (light_hit_shape && dot(light_hit.hit_pos - hit.hit_pos, light_hit.hit_pos - hit.hit_pos) < EPSILON * EPSILON) {
             // float3 Kd = scene.shapes[hit.shape_index].Kd;
+        float3 light_color = normalize(light.intensity);
 
             // // reflectance = Kdmax(n dot l, 0)
             // color += Kd * light_color * max(dot(hit.normal, -d_light), 0);
+            if (!scene.has_texture) {
+                color += get_cel_color(-d_light, v, light_color, hit.normal, 
+                    Kd, float3(0.4), 64) / scene.num_lights;
+            }
             is_in_shadow = false;
         }
 
-        float3 light_color = normalize(light.intensity);
-        if (!scene.has_texture) color += get_cel_color(-d_light, v, light_color, hit.normal, Kd, float3(0.4), 64) / scene.num_lights;
-        else color += Kd;
+        
+        if (scene.has_texture) color += Kd;
     }
     if (scene.has_texture) {
+        // Uncomment these two lines if you just want to see the texture with no hatching
+        // if (is_in_shadow) color *= 0.5;
+        // return color;
         if (is_in_shadow) {
-            // return float3(0, 1, 0);
-            color *= sample_curvature_stripes_uv(uv * 3, hit, scene);
+            // apply hatching for shadowy parts
+            color *= sample_hatching_texture(hit, scene);
         }
     }
     else {
         float ambient = 0.8;
         color += Kd * ambient;
     }
-    
+
+    // return abs(hit.min_principal); // <--- enable this for cool rainbowy effects
     return color;
-    // return abs(hit.min_principal); // <--- enable this for cool tie-dye like effect
 }
 
-float3 sample_curvature_stripes_uv(float2 uv, ray_intersect_output hit, scene_info scene) {
-    float2 p_grid = uv;
-    float2 f = frac(p_grid);
-    float2 s = f * f * (3.0 - 2.0 * f);
+float3 sample_hatching_texture(ray_intersect_output hit, scene_info scene) {
+    float2 scaled_uv = hit.uv * 5; // scale it by an arbitrary amount if the lines are too big/small
 
-    float2 dir_u = uv * hit.max_principal.xy;      // along max curvature
+    // float2 dir_u = uv * hit.max_principal.xy;      // along max curvature
+    float2 dir_u = hit.max_principal_uv;      // along max curvature
     float2 dir_v = float2(-dir_u.y, dir_u.x); // perpendicular (90 deg)
 
     float3 accum = float3(0.0);
     float total_weight = 0.0;
 
     for (int dy = 0; dy <= 1; dy++) {
-        float wy = (dy == 0) ? (1.0 - s.y) : s.y;
+        float wy = (dy == 0) ? (1.0 - scaled_uv.y) : scaled_uv.y;
         for (int dx = 0; dx <= 1; dx++) {
-            float wx = (dx == 0) ? (1.0 - s.x) : s.x;
+            float wx = (dx == 0) ? (1.0 - scaled_uv.x) : scaled_uv.x;
 
             float w = wx * wy;
             w = w * w;
 
-            float2 offset = (f - float2(dx, dy));
+            float2 offset = (scaled_uv - float2(dx, dy));
 
             // Horizontal stripes in Kd_texture (swap dir_u / dir_v for vertical)
             float2 tex_uv = float2(

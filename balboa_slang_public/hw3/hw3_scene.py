@@ -579,8 +579,13 @@ def upload_scene(filename, module, slang_device, use_bvh = False):
     }
 
     if has_texture:
-        bindings['Kd_texture'] = Kd_textures[0],
-        bindings['hatching_texture'] = Kd_textures[1],
-        bindings['vertex_uvs'] = texture_uvs[0],
+        bindings.update({
+            'Kd_texture': Kd_textures[0],
+            'hatching_texture': Kd_textures[1],
+            'vertex_uvs': texture_uvs[0] 
+        })
+        # bindings['Kd_texture'] = Kd_textures[0],
+        # bindings['hatching_texture'] = Kd_textures[1],
+        # bindings['vertex_uvs'] = texture_uvs[0],
 
     return bindings, scene, shapes
