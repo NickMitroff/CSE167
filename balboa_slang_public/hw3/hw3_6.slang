@@ -528,16 +528,18 @@ void halftone(uint2 tid: SV_DispatchThreadID,
              RWStructuredBuffer<float> curvature_buffer,
              RWTexture2D<float4> image) {
     uint width, height;
-
     image.GetDimensions(width, height);
     if (tid.x >= width || tid.y >= height) {
         return;
     }
     
+    uint idx = tid.y*width + tid.x; 
     float4 color = image[tid]; 
     if(tid.x % 2 == 0 && tid.y % 2 == 0){
         color = float4(0,1,0,1); 
     }
+
+
 
     image[tid] = color; 
 }
