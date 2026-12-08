@@ -393,7 +393,7 @@ float3 get_color_on_shape_bvh(scene_info scene,
         float lightness = dot(color, color);
         // CONFIG: comment this line out if you wanna see the texture colors in addition to the hatching
         // but this looks weird with the Dolphin render
-        color = float3(1); 
+        //color = float3(1); 
         if (lightness < 0.4 || is_in_shadow) {
             // apply hatching for shadowy parts
             // we also use the lightness a little bit, so that more of the
