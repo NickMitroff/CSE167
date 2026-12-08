@@ -322,6 +322,14 @@ def hw3_6(args):
             **bindings,
         )
 
+        halftone_shader.kernel.dispatch( 
+                    thread_count=[args.width, args.height, 1],
+                    command_encoder=command_encoder,
+                    depth_buffer = depth_buffer.storage,
+                    curvature_buffer = curvature_buffer.storage,
+                    image=img,
+                    **bindings,
+                )
 
         outline_shader.kernel.dispatch( 
             thread_count=[args.width, args.height, 1],
@@ -332,13 +340,6 @@ def hw3_6(args):
             **bindings,
         )
 
-        #Add Halftone shader here
-        halftone_shader.kernel.dispatch( 
-                    thread_count=[args.width, args.height, 1],
-                    command_encoder=command_encoder,
-                    image=img,
-                    **bindings,
-                )
 
     if args.output == None:
         app = window.App(slang_device, img)

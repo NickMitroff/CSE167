@@ -382,6 +382,7 @@ def formBayers_Matrix(twoN):
     row1 = np.hstack((m1, m2),dtype=np.float32)
     row2 = np.hstack((m3, m4),dtype=np.float32)
     bayers = np.vstack((row1, row2),dtype=np.float32)
+    bayers = bayers / (twoN * twoN)
     return bayers
 
 def upload_scene(filename, module, slang_device, use_bvh = False):
@@ -447,8 +448,6 @@ def upload_scene(filename, module, slang_device, use_bvh = False):
 
         min_principal_directions_list.append(min_principal_directions)
         max_principal_directions_list.append(max_principal_directions)
-
-
 
         vertex_offset += len(vertices)
         triangle_offset += len(faces)
