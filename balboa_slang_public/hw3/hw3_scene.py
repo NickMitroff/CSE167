@@ -415,6 +415,7 @@ def upload_scene(filename, module, slang_device, use_bvh = False):
     bayersMatrix = formBayers_Matrix(bayersSize)
     print(bayersMatrix)
     bayersMatrix = np.ascontiguousarray(bayersMatrix.flatten(), dtype=np.float32)
+    print(bayersMatrix)
 
     scene_dir = os.path.dirname(filename)
 

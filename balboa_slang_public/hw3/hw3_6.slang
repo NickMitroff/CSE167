@@ -59,7 +59,9 @@ void compute_main(uint2 tid: SV_DispatchThreadID,
                   Texture2D<float4> hatching_texture,
                   SamplerState Kd_sampler,
                   StructuredBuffer<float2> vertex_uvs,
-                  uniform bool has_texture) {
+                  uniform bool has_texture,
+                  RWStructuredBuffer<float> bayersMatrix,
+                  uniform int bayersSize) {
     uint width, height;
     image.GetDimensions(width, height);
     if (tid.x >= width || tid.y >= height) {
@@ -521,25 +523,39 @@ bool check_depth_buffer(int neighbor_offset, RWStructuredBuffer<float> depth_buf
     return draw_outline;
 }
 
+float4 ditherPixel(float4 color, float threshold){
+    float c1 = 0.5;
+    float c2 = 1; 
+    float r = color.r < threshold ? c1 : c2;
+    float g = color.r < threshold ? c1 : c2;
+    float b = color.r < threshold ? c1 : c2;
+
+    return float4(r,g,b,color.a);
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void halftone(uint2 tid: SV_DispatchThreadID,
-             RWStructuredBuffer<float> depth_buffer,
-             RWStructuredBuffer<float> curvature_buffer,
-             RWTexture2D<float4> image) {
+             RWTexture2D<float4> image,
+             RWStructuredBuffer<float> bayersMatrix,
+             uniform int bayersSize
+             ) {
     uint width, height;
     image.GetDimensions(width, height);
     if (tid.x >= width || tid.y >= height) {
         return;
     }
-    
-    uint idx = tid.y*width + tid.x; 
+
     float4 color = image[tid]; 
-    if(tid.x % 2 == 0 && tid.y % 2 == 0){
-        color = float4(0,1,0,1); 
+    float sizeSquared = bayersSize*bayersSize;
+
+    uint idx = (tid.y % bayersSize)*bayersSize + (tid.x % bayersSize);
+    float c = idx/16; 
+
+    float t = (bayersMatrix[idx] + 0.5)/sizeSquared*255.0;
+    
+    image[tid] = ditherPixel(color,t);
+    if(bayersMatrix[2] == 2.0){
+         image[tid] = float4(0,c,0,1); 
     }
-
-
-
-    image[tid] = color; 
 }
