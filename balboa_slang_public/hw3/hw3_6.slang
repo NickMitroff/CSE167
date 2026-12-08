@@ -512,16 +512,27 @@ bool check_depth_buffer(int neighbor_offset, RWStructuredBuffer<float> depth_buf
 }
 
 float4 ditherPixel(float4 color, float threshold, int colorSpace){
+    float4 c = color; 
+    // float check = (color.r + color.g + color.b)/3.0; 
+    if(color.r < threshold){ c.r = 0; }
+    if(color.g < threshold){ c.g = 0; }
+    if(color.b < threshold){ c.b = 0; }
+    // float r = color.r + colorSpace*(threshold-0.5); 
+    // float g = color.g + colorSpace*(threshold-0.5); 
+    // float b = color.b + colorSpace*(threshold-0.5); 
+    return c;
+}
 
-    float check = (color.r + color.g + color.b)/3.0; 
-    if(check < threshold - 0.75){
-        return float4(0,0,0,1); 
-    }
+float4 ditherPixelRGB(float4 color, float threshold, int numColors){
+    float4 c = color; 
+    c.rgb += threshold; 
+    c.rgb = floor(c.rgb * (numColors-1) + 0.5) / (numColors-1);
+    return c;
+}
 
-    float r = color.r + colorSpace*(threshold-0.5); 
-    float g = color.g + colorSpace*(threshold-0.5); 
-    float b = color.b + colorSpace*(threshold-0.5); 
-    return color;
+float createThreshold(RWStructuredBuffer<float> bayersMatrix, int x, int y, int MatrixSize){
+    uint idx = (x % MatrixSize)*MatrixSize + (y % MatrixSize);
+    return bayersMatrix[idx];  
 }
 
 [shader("compute")]
@@ -539,16 +550,22 @@ void halftone(uint2 tid: SV_DispatchThreadID,
         return;
     }
 
+    // Get Information of color, sizes and the position of the pixel in relation to the Bayers Matrix. 
     float4 color = image[tid]; 
     float sizeSquared = MatrixSize*MatrixSize;
-
+    // Get the depth of the pixel to have dithering only apply to non-background pixels.
     uint flat_position = tid.x * height + tid.y;
     float depth = depth_buffer[flat_position];
+
+    float2 pixel_position = float2((tid.x + 0.5)/width, (tid.y + 0.5)/height); 
     if (depth != 0xffffffff) {
         //Get the current Index of the tid in relation to the Bayer Matrix.
-        uint idx = (tid.x % MatrixSize)*MatrixSize + (tid.y % MatrixSize);
-        float t = (bayersMatrix[idx] + 0.5);
+        //uint idx = (tid.x % MatrixSize)*MatrixSize + (tid.y % MatrixSize);
+        int x = int(pixel_position.x * width) % MatrixSize;
+        int y = int(pixel_position.y * height) % MatrixSize;
+        float t = createThreshold(bayersMatrix, x, y, MatrixSize);
 
-        image[tid] = ditherPixel(color,t,1); 
+        //image[tid] = ditherPixel(color,t,1); 
+        image[tid] = ditherPixelRGB(color,t,2);
     }
 }
