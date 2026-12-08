@@ -523,12 +523,10 @@ bool check_depth_buffer(int neighbor_offset, RWStructuredBuffer<float> depth_buf
     return draw_outline;
 }
 
-float4 ditherPixel(float4 color, float threshold){
-    float c1 = 0.5;
-    float c2 = 1; 
-    float r = color.r < threshold ? c1 : c2;
-    float g = color.r < threshold ? c1 : c2;
-    float b = color.r < threshold ? c1 : c2;
+float4 ditherPixel(float4 color, float threshold, int colorSpace){
+    float r = color.r + colorSpace*(threshold-0.5); 
+    float g = color.g + colorSpace*(threshold-0.5); 
+    float b = color.b + colorSpace*(threshold-0.5); 
 
     return float4(r,g,b,color.a);
 }
@@ -538,7 +536,7 @@ float4 ditherPixel(float4 color, float threshold){
 void halftone(uint2 tid: SV_DispatchThreadID,
              RWTexture2D<float4> image,
              RWStructuredBuffer<float> bayersMatrix,
-             uniform int bayersSize
+             uniform int MatrixSize
              ) {
     uint width, height;
     image.GetDimensions(width, height);
@@ -547,15 +545,13 @@ void halftone(uint2 tid: SV_DispatchThreadID,
     }
 
     float4 color = image[tid]; 
-    float sizeSquared = bayersSize*bayersSize;
+    float sizeSquared = MatrixSize*MatrixSize;
 
-    uint idx = (tid.y % bayersSize)*bayersSize + (tid.x % bayersSize);
-    float c = idx/16; 
-
-    float t = (bayersMatrix[idx] + 0.5)/sizeSquared*255.0;
+    //Get the current Index of the tid in relation to the Bayer Matrix. 
+    uint idx = (tid.x % MatrixSize)*MatrixSize + (tid.y % MatrixSize);
+    float t = (bayersMatrix[idx] + 0.5)/(sizeSquared-1);
     
-    image[tid] = ditherPixel(color,t);
-    if(bayersMatrix[2] == 2.0){
-         image[tid] = float4(0,c,0,1); 
-    }
+    float brightness = color.a + 1*(t-0.5) / 255; 
+
+    image[tid] = float4(color.rgb,brightness);
 }
