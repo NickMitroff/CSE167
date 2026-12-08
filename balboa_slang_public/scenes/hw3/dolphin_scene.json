@@ -162,6 +162,7 @@
     ],
     "material": {
         "texture": "dolphin_texture.png",
-        "hatching_texture": "hatching_texture.png"
+        "hatching_texture": "hatching_texture.png",
+        "hatching_texture_dark": "hatching_texture_dark.png"
     }
 }

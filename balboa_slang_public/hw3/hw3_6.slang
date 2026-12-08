@@ -29,6 +29,7 @@ struct scene_info {
     StructuredBuffer<float3> max_principal_directions;
     Texture2D<float4> Kd_texture;
     Texture2D<float4> hatching_texture;
+    Texture2D<float4> hatching_texture_dark;
     SamplerState Kd_sampler;
     StructuredBuffer<float2> vertex_uvs;
     bool has_texture;
@@ -57,6 +58,7 @@ void compute_main(uint2 tid: SV_DispatchThreadID,
                   StructuredBuffer<float3> max_principal_directions,
                   Texture2D<float4> Kd_texture,
                   Texture2D<float4> hatching_texture,
+                  Texture2D<float4> hatching_texture_dark,
                   SamplerState Kd_sampler,
                   StructuredBuffer<float2> vertex_uvs,
                   uniform bool has_texture) {
@@ -82,6 +84,7 @@ void compute_main(uint2 tid: SV_DispatchThreadID,
     scene.max_principal_directions = max_principal_directions;
     scene.Kd_texture = Kd_texture;
     scene.hatching_texture = hatching_texture;
+    scene.hatching_texture_dark = hatching_texture_dark;
     scene.Kd_sampler = Kd_sampler;
     scene.vertex_uvs = vertex_uvs;
     scene.has_texture = has_texture;
@@ -119,9 +122,6 @@ void compute_main(uint2 tid: SV_DispatchThreadID,
             contribution = get_color_on_shape_bvh(scene, hit, o, depth_buffer, curvature_buffer, tid, height);
         }
         else contribution = background;
-        // contribution = abs(hit.max_principal);
-        // if (abs(dot(hit.max_principal, hit.hit_pos)) % 1 < 0.4) contribution *= 0;
-        // else if (abs(dot(hit.min_principal, hit.hit_pos)) % 1 < 0.4) contribution *= -1;
 
         color += throughput * contribution;
         if (found_shape) {
@@ -365,70 +365,58 @@ float3 get_color_on_shape_bvh(scene_info scene,
         bool light_hit_shape = ray_intersects_shape_bvh(scene, d_light, light.position, light_hit);
         if (light_hit_shape && dot(light_hit.hit_pos - hit.hit_pos, light_hit.hit_pos - hit.hit_pos) < EPSILON * EPSILON) {
             // float3 Kd = scene.shapes[hit.shape_index].Kd;
-        float3 light_color = normalize(light.intensity);
 
-            // // reflectance = Kdmax(n dot l, 0)
-            // color += Kd * light_color * max(dot(hit.normal, -d_light), 0);
-            if (!scene.has_texture) {
-                color += get_cel_color(-d_light, v, light_color, hit.normal, 
-                    Kd, float3(0.4), 64) / scene.num_lights;
+            // CONFIG: set to true to use cel shading
+            bool use_cel_color = false;
+            float3 light_color = normalize(light.intensity);
+
+            if (use_cel_color) {
+                color += get_cel_color(-d_light, v, light_color, hit.normal,
+                                    Kd, float3(0.4), 64) / scene.num_lights;
             }
+            else color += Kd * light_color * max(dot(hit.normal, -d_light), 0);
+            
+            
             is_in_shadow = false;
         }
 
         
-        if (scene.has_texture) color += Kd;
+        // if (scene.has_texture) color += Kd;
     }
+    float3 ambient = Kd * 0.5;
+    color += ambient;
     if (scene.has_texture) {
-        // Uncomment these two lines if you just want to see the texture with no hatching
-        // if (is_in_shadow) color *= 0.5;
+        // CONFIG: Uncomment this line if you just want to see the texture with no hatching
         // return color;
-        if (is_in_shadow) {
+        float lightness = dot(color, color);
+        // CONFIG: comment this line out if you wanna see the texture colors in addition to the hatching
+        // but this looks weird with the Dolphin render
+        color = float3(1); 
+        if (lightness < 0.4 || is_in_shadow) {
             // apply hatching for shadowy parts
-            color *= sample_hatching_texture(hit, scene);
+            // we also use the lightness a little bit, so that more of the
+            // color data can be represented
+            color *= (sample_hatching_texture(hit, scene, lightness < 0.2) + float3(0.05) * lightness);
         }
-    }
-    else {
-        float ambient = 0.8;
-        color += Kd * ambient;
     }
 
     // return abs(hit.min_principal); // <--- enable this for cool rainbowy effects
     return color;
 }
 
-float3 sample_hatching_texture(ray_intersect_output hit, scene_info scene) {
+float3 sample_hatching_texture(ray_intersect_output hit, scene_info scene, bool dark) {
     float2 scaled_uv = hit.uv * 5; // scale it by an arbitrary amount if the lines are too big/small
 
-    // float2 dir_u = uv * hit.max_principal.xy;      // along max curvature
-    float2 dir_u = hit.max_principal_uv;      // along max curvature
+    float2 dir_u = hit.max_principal_uv; // along max curvature
     float2 dir_v = float2(-dir_u.y, dir_u.x); // perpendicular (90 deg)
 
-    float3 accum = float3(0.0);
-    float total_weight = 0.0;
+    float2 tex_uv = float2(
+        dot(scaled_uv, dir_u),
+        dot(scaled_uv, dir_v)
+    );
 
-    for (int dy = 0; dy <= 1; dy++) {
-        float wy = (dy == 0) ? (1.0 - scaled_uv.y) : scaled_uv.y;
-        for (int dx = 0; dx <= 1; dx++) {
-            float wx = (dx == 0) ? (1.0 - scaled_uv.x) : scaled_uv.x;
-
-            float w = wx * wy;
-            w = w * w;
-
-            float2 offset = (scaled_uv - float2(dx, dy));
-
-            // Horizontal stripes in Kd_texture (swap dir_u / dir_v for vertical)
-            float2 tex_uv = float2(
-                dot(offset, dir_u),
-                dot(offset, dir_v)
-            );
-
-            accum += scene.hatching_texture.SampleLevel(scene.Kd_sampler, tex_uv, 0).rgb * w;
-            total_weight += w;
-        }
-    }
-
-    return accum / max(total_weight, 1e-6);
+    if (dark) return scene.hatching_texture_dark.Sample(scene.Kd_sampler, tex_uv).rgb;
+    else return scene.hatching_texture.Sample(scene.Kd_sampler, tex_uv).rgb;
 }
 
 float3 get_cel_color(float3 l, float3 v, float3 E, float3 n, float3 Kd, float3 Ks, float exponent) {

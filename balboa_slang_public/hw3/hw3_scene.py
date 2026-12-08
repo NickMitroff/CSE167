@@ -523,8 +523,29 @@ def upload_scene(filename, module, slang_device, use_bvh = False):
                 usage=spy.TextureUsage.shader_resource,
                 data=np.array(rgba, dtype=np.uint8, copy=True, order='C').ravel()
             )
+
+            if 'hatching_texture_dark' in material:
+                filename = os.path.join(scene_dir, material['hatching_texture_dark'])
+                rgba = np.asarray(
+                    Image.open(filename).convert('RGBA'),
+                    dtype=np.uint8)
+            else:
+                color = material['hatching_Kd']
+                rgba = np.array(
+                    [[[*color, 1.0]]], dtype=np.float32)
+                rgba = np.uint8(np.round(np.clip(rgba, 0, 1) * 127))
+
+            height, width = rgba.shape[:2]
+
+            hatching_tex_dark = slang_device.create_texture(
+                width=width,
+                height=height,
+                format=spy.Format.rgba8_unorm_srgb,
+                usage=spy.TextureUsage.shader_resource,
+                data=np.array(rgba, dtype=np.uint8, copy=True, order='C').ravel()
+            )
     
-            return [main_tex, hatching_tex]
+            return [main_tex, hatching_tex, hatching_tex_dark]
 
     def get_uvs(mesh_dir):
         with open(os.path.join(os.path.dirname(filename), mesh_dir)) as f:
@@ -582,6 +603,7 @@ def upload_scene(filename, module, slang_device, use_bvh = False):
         bindings.update({
             'Kd_texture': Kd_textures[0],
             'hatching_texture': Kd_textures[1],
+            'hatching_texture_dark': Kd_textures[2],
             'vertex_uvs': texture_uvs[0] 
         })
         # bindings['Kd_texture'] = Kd_textures[0],
