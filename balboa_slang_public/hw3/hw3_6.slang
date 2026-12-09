@@ -514,8 +514,8 @@ bool check_depth_buffer(int neighbor_offset, RWStructuredBuffer<float> depth_buf
     return draw_outline;
 }
 
-float4 ditherPixel(float4 color, float threshold, int colorSpace){
-    float4 c = color; 
+float3 ditherPixel(float3 color, float threshold, int colorSpace){
+    float3 c = color; 
     // float check = (color.r + color.g + color.b)/3.0; 
     if(color.r < threshold){ c.r = 0; }
     if(color.g < threshold){ c.g = 0; }
@@ -526,8 +526,8 @@ float4 ditherPixel(float4 color, float threshold, int colorSpace){
     return c;
 }
 
-float4 ditherPixelRGB(float4 color, float threshold, int numColors){
-    float4 c = color; 
+float3 ditherPixelRGB(float3 color, float threshold, int numColors){
+    float3 c = color; 
     c.rgb += threshold*0.2; 
     c.rgb = floor(c.rgb * (numColors-1) + 0.5) / (numColors-1);
     return c;
@@ -545,7 +545,8 @@ void halftone(uint2 tid: SV_DispatchThreadID,
              RWStructuredBuffer<float> curvature_buffer,
              RWTexture2D<float4> image,
              RWStructuredBuffer<float> bayersMatrix,
-             uniform int MatrixSize
+             uniform int MatrixSize,
+             uniform float time
              ) {
     uint width, height;
     image.GetDimensions(width, height);
@@ -554,7 +555,7 @@ void halftone(uint2 tid: SV_DispatchThreadID,
     }
 
     // Get Information of color, sizes and the position of the pixel in relation to the Bayers Matrix. 
-    float4 color = image[tid]; 
+    float3 color = image[tid].rgb; 
     float sizeSquared = MatrixSize*MatrixSize;
     // Get the depth of the pixel to have dithering only apply to non-background pixels.
     uint flat_position = tid.x * height + tid.y;
@@ -565,10 +566,31 @@ void halftone(uint2 tid: SV_DispatchThreadID,
     int y = int(pixel_position.y * height) % MatrixSize;
     float t = createThreshold(bayersMatrix, x, y, MatrixSize);
     if (depth != 0xffffffff) {
-        //Get the current Index of the tid in relation to the Bayer Matrix.
-        //uint idx = (tid.x % MatrixSize)*MatrixSize + (tid.y % MatrixSize);
-        //image[tid] = ditherPixel(color,t,1); 
-        image[tid] = ditherPixelRGB(color,t,MatrixSize);
+        // Get the current Index of the tid in relation to the Bayer Matrix.
+        // uint idx = (tid.x % MatrixSize)*MatrixSize + (tid.y % MatrixSize);
+        // image[tid] = ditherPixel(color,t,1);
+        image[tid] = float4(ditherPixelRGB(color, t, animate_matrix_size(MatrixSize, time)), 1);
     }
-    else image[tid] = ditherPixel(color,t,10);
+    else image[tid] = float4(ditherPixel(animate_background_color(color, time),t,10), 1);
+}
+
+// for use with the mace scene, where we do a special "impact" animation
+int animate_matrix_size(uniform int base_size, uniform float time) {
+    float impact_time = 6.15;
+    if (time < impact_time) return base_size;
+    else {
+        int subtract_from_size = int((1.1 - (pow(time - impact_time, 0.5))) * base_size);
+        if (subtract_from_size < 0) return base_size;
+        else return base_size - subtract_from_size;       
+    }
+}
+
+// for use with the mace scene, where we do a special "impact" animation
+float3 animate_background_color(uniform float3 color, uniform float time) {
+    float impact_time = 6.15;
+    if (time < impact_time) return color;
+    else {
+        float multiply_color = (pow(time - impact_time, 1.5));
+        return color * multiply_color;
+    }
 }

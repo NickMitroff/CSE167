@@ -412,7 +412,7 @@ def upload_scene(filename, module, slang_device, use_bvh = False):
     vertex_offset = 0
     triangle_offset = 0
 
-    bayersSize = 16
+    bayersSize = 8
     bayersMatrix = formBayers_Matrix(bayersSize)
     print(bayersMatrix)
     bayersMatrix = np.ascontiguousarray(bayersMatrix.flatten(), dtype=np.float32)

@@ -301,6 +301,7 @@ def hw3_6(args):
         camera = scene.get('camera', {})
         bindings['camera']['cam_to_world'] = \
             hw3_scene.get_transformation(camera, t)
+        bindings['time'] = t
 
     duration = scene.get('duration', 0.0)
 
