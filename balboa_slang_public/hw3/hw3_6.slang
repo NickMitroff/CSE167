@@ -558,14 +558,14 @@ void halftone(uint2 tid: SV_DispatchThreadID,
     float depth = depth_buffer[flat_position];
 
     float2 pixel_position = float2((tid.x + 0.5)/width, (tid.y + 0.5)/height); 
+    int x = int(pixel_position.x * width) % MatrixSize;
+    int y = int(pixel_position.y * height) % MatrixSize;
+    float t = createThreshold(bayersMatrix, x, y, MatrixSize);
     if (depth != 0xffffffff) {
         //Get the current Index of the tid in relation to the Bayer Matrix.
         //uint idx = (tid.x % MatrixSize)*MatrixSize + (tid.y % MatrixSize);
-        int x = int(pixel_position.x * width) % MatrixSize;
-        int y = int(pixel_position.y * height) % MatrixSize;
-        float t = createThreshold(bayersMatrix, x, y, MatrixSize);
-
         //image[tid] = ditherPixel(color,t,1); 
-        image[tid] = ditherPixelRGB(color,t,10);
+        image[tid] = ditherPixelRGB(color,t,4);
     }
+    else image[tid] = ditherPixel(color,t,5);
 }
