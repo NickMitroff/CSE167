@@ -249,6 +249,7 @@ def hw3_6(args):
     # We can use an image depth buffer to do image-space methods
     # https://cseweb.ucsd.edu/~tzli/cse167/fa2026/lectures/20_nonphotorealistic_rendering.pdf
     outline_shader = device.load_compute_shader(slang_device, 'hw3/hw3_6.slang', 'outline')
+    halftone_shader = device.load_compute_shader(slang_device,'hw3/hw3_6.slang', 'halftone')
 
     img = buffer.create_texture_2d(slang_device, args.width, args.height)
 
@@ -261,8 +262,10 @@ def hw3_6(args):
     curvature_buffer = spy.Tensor.empty(
             slang_device, shape=(args.width * args.height,), dtype='float')
 
-    
-    
+    #Allocate the dither matrix buffer
+    matrix_buffer = bindings['bayersMatrix']
+    matrix_size = bindings['MatrixSize']
+
     Kd_sampler = slang_device.create_sampler()
 
     # You can uncomment this code to disable interpolation
@@ -319,6 +322,15 @@ def hw3_6(args):
             **bindings,
         )
 
+        halftone_shader.kernel.dispatch( 
+                    thread_count=[args.width, args.height, 1],
+                    command_encoder=command_encoder,
+                    depth_buffer = depth_buffer.storage,
+                    curvature_buffer = curvature_buffer.storage,
+                    image=img,
+                    **bindings,
+                )
+
         outline_shader.kernel.dispatch( 
             thread_count=[args.width, args.height, 1],
             command_encoder=command_encoder,
@@ -327,6 +339,7 @@ def hw3_6(args):
             image=img,
             **bindings,
         )
+
 
     if args.output == None:
         app = window.App(slang_device, img)

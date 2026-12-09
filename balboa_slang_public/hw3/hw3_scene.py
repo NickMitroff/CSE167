@@ -367,6 +367,24 @@ def build_bvh(vertices, faces, triangle_offset, bvh_nodes):
     root = build(0, len(faces))
     return root, faces
 
+# Bayer matrix for ordered dithering
+def formBayers_Matrix(twoN):
+    #Form Bayers Matrix for ordered dithering
+    n = twoN/2
+    if(n == 1): return np.array([[0,2],[3,1]], dtype=np.float32)
+
+    M = 4.0 * formBayers_Matrix(n)
+    m1 = M + np.full(M.shape, 0, dtype=np.float32)
+    m2 = M + np.full(M.shape, 2, dtype=np.float32)
+    m3 = M + np.full(M.shape, 3, dtype=np.float32)
+    m4 = M + np.full(M.shape, 1, dtype=np.float32)
+
+    row1 = np.hstack((m1, m2),dtype=np.float32)
+    row2 = np.hstack((m3, m4),dtype=np.float32)
+    bayers = np.vstack((row1, row2),dtype=np.float32)
+    bayers = bayers / (twoN * twoN)
+    return bayers
+
 def upload_scene(filename, module, slang_device, use_bvh = False):
     with open(filename) as f:
         scene = json.load(f)
@@ -391,10 +409,14 @@ def upload_scene(filename, module, slang_device, use_bvh = False):
     min_principal_directions_list = []
     max_principal_directions_list = []
 
-
-
     vertex_offset = 0
     triangle_offset = 0
+
+    bayersSize = 8
+    bayersMatrix = formBayers_Matrix(bayersSize)
+    print(bayersMatrix)
+    bayersMatrix = np.ascontiguousarray(bayersMatrix.flatten(), dtype=np.float32)
+    print(bayersMatrix)
 
     scene_dir = os.path.dirname(filename)
 
@@ -426,8 +448,6 @@ def upload_scene(filename, module, slang_device, use_bvh = False):
 
         min_principal_directions_list.append(min_principal_directions)
         max_principal_directions_list.append(max_principal_directions)
-
-
 
         vertex_offset += len(vertices)
         triangle_offset += len(faces)
@@ -596,7 +616,10 @@ def upload_scene(filename, module, slang_device, use_bvh = False):
             slang_device, module.PointLight, lights),
         'num_lights': len(lights),
         'max_depth': max_depth,
-        'has_texture': has_texture
+        'has_texture': has_texture,
+        'bayersMatrix': buffer.structured_typed_buffer_from_numpy(
+            slang_device, bayersMatrix, 'float'),
+        'MatrixSize': bayersSize
     }
 
     if has_texture:

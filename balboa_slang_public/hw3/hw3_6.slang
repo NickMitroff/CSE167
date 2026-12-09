@@ -61,7 +61,9 @@ void compute_main(uint2 tid: SV_DispatchThreadID,
                   Texture2D<float4> hatching_texture_dark,
                   SamplerState Kd_sampler,
                   StructuredBuffer<float2> vertex_uvs,
-                  uniform bool has_texture) {
+                  uniform bool has_texture,
+                  RWStructuredBuffer<float> bayersMatrix,
+                  uniform int bayersSize) {
     uint width, height;
     image.GetDimensions(width, height);
     if (tid.x >= width || tid.y >= height) {
@@ -391,7 +393,7 @@ float3 get_color_on_shape_bvh(scene_info scene,
         float lightness = dot(color, color);
         // CONFIG: comment this line out if you wanna see the texture colors in addition to the hatching
         // but this looks weird with the Dolphin render
-        color = float3(1); 
+        //color = float3(1); 
         if (lightness < 0.4 || is_in_shadow) {
             // apply hatching for shadowy parts
             // we also use the lightness a little bit, so that more of the
@@ -507,4 +509,63 @@ bool check_depth_buffer(int neighbor_offset, RWStructuredBuffer<float> depth_buf
     else if (neighbors.w && abs(depth - depth_buffer[flat_position + neighbor_offset]) > depth_diff_threshold) draw_outline = true;
 
     return draw_outline;
+}
+
+float4 ditherPixel(float4 color, float threshold, int colorSpace){
+    float4 c = color; 
+    // float check = (color.r + color.g + color.b)/3.0; 
+    if(color.r < threshold){ c.r = 0; }
+    if(color.g < threshold){ c.g = 0; }
+    if(color.b < threshold){ c.b = 0; }
+    // float r = color.r + colorSpace*(threshold-0.5); 
+    // float g = color.g + colorSpace*(threshold-0.5); 
+    // float b = color.b + colorSpace*(threshold-0.5); 
+    return c;
+}
+
+float4 ditherPixelRGB(float4 color, float threshold, int numColors){
+    float4 c = color; 
+    c.rgb += threshold; 
+    c.rgb = floor(c.rgb * (numColors-1) + 0.5) / (numColors-1);
+    return c;
+}
+
+float createThreshold(RWStructuredBuffer<float> bayersMatrix, int x, int y, int MatrixSize){
+    uint idx = (x % MatrixSize)*MatrixSize + (y % MatrixSize);
+    return bayersMatrix[idx];  
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void halftone(uint2 tid: SV_DispatchThreadID,
+             RWStructuredBuffer<float> depth_buffer,
+             RWStructuredBuffer<float> curvature_buffer,
+             RWTexture2D<float4> image,
+             RWStructuredBuffer<float> bayersMatrix,
+             uniform int MatrixSize
+             ) {
+    uint width, height;
+    image.GetDimensions(width, height);
+    if (tid.x >= width || tid.y >= height) {
+        return;
+    }
+
+    // Get Information of color, sizes and the position of the pixel in relation to the Bayers Matrix. 
+    float4 color = image[tid]; 
+    float sizeSquared = MatrixSize*MatrixSize;
+    // Get the depth of the pixel to have dithering only apply to non-background pixels.
+    uint flat_position = tid.x * height + tid.y;
+    float depth = depth_buffer[flat_position];
+
+    float2 pixel_position = float2((tid.x + 0.5)/width, (tid.y + 0.5)/height); 
+    if (depth != 0xffffffff) {
+        //Get the current Index of the tid in relation to the Bayer Matrix.
+        //uint idx = (tid.x % MatrixSize)*MatrixSize + (tid.y % MatrixSize);
+        int x = int(pixel_position.x * width) % MatrixSize;
+        int y = int(pixel_position.y * height) % MatrixSize;
+        float t = createThreshold(bayersMatrix, x, y, MatrixSize);
+
+        //image[tid] = ditherPixel(color,t,1); 
+        image[tid] = ditherPixelRGB(color,t,2);
+    }
 }
