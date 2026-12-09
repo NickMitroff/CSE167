@@ -371,7 +371,7 @@ def build_bvh(vertices, faces, triangle_offset, bvh_nodes):
 def formBayers_Matrix(twoN):
     #Form Bayers Matrix for ordered dithering
     n = twoN/2
-    if(n == 1): return np.array([[0,2],[3,1]], dtype=np.float32)
+    if(n <= 1): return np.array([[0,2],[3,1]], dtype=np.float32)
 
     M = 4.0 * formBayers_Matrix(n)
     m1 = M + np.full(M.shape, 0, dtype=np.float32)
@@ -412,7 +412,7 @@ def upload_scene(filename, module, slang_device, use_bvh = False):
     vertex_offset = 0
     triangle_offset = 0
 
-    bayersSize = 8
+    bayersSize = 16
     bayersMatrix = formBayers_Matrix(bayersSize)
     print(bayersMatrix)
     bayersMatrix = np.ascontiguousarray(bayersMatrix.flatten(), dtype=np.float32)
