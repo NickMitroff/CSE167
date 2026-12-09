@@ -525,7 +525,7 @@ float4 ditherPixel(float4 color, float threshold, int colorSpace){
 
 float4 ditherPixelRGB(float4 color, float threshold, int numColors){
     float4 c = color; 
-    c.rgb += threshold; 
+    c.rgb += threshold*0.2; 
     c.rgb = floor(c.rgb * (numColors-1) + 0.5) / (numColors-1);
     return c;
 }
@@ -566,6 +566,6 @@ void halftone(uint2 tid: SV_DispatchThreadID,
         float t = createThreshold(bayersMatrix, x, y, MatrixSize);
 
         //image[tid] = ditherPixel(color,t,1); 
-        image[tid] = ditherPixelRGB(color,t,2);
+        image[tid] = ditherPixelRGB(color,t,10);
     }
 }
