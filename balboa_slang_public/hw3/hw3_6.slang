@@ -11,6 +11,7 @@ struct ray_intersect_output {
     uint3 tri_vertices;
     float2 uv;
     float2 max_principal_uv;
+    bool is_sphere;
 };
 
 struct scene_info {
@@ -81,7 +82,7 @@ void compute_main(uint2 tid: SV_DispatchThreadID,
     scene.bvh_nodes = bvh_nodes;
     scene.lights = lights;
     scene.num_lights = num_lights;
-    scene.max_depth = max_depth;
+    scene.max_depth = 1;
     scene.min_principal_directions = min_principal_directions;
     scene.max_principal_directions = max_principal_directions;
     scene.Kd_texture = Kd_texture;
@@ -142,16 +143,17 @@ void compute_main(uint2 tid: SV_DispatchThreadID,
 
 bool ray_intersects_shape_bvh(scene_info scene,
                               float3 d, float3 o,
-                              out ray_intersect_output output) {
+                              out ray_intersect_output hit) {
     bool found_shape = false;
-    output.t_min = float.maxValue;
-    output.normal = float3(1);
-    output.shape_index = -1;
-    output.hit_pos = float3(0);
-    output.b = float3(0);
-    output.min_principal = float3(0);
-    output.max_principal = float3(0);
-    output.tri_vertices = uint3(0);
+    hit.t_min = float.maxValue;
+    hit.normal = float3(1);
+    hit.shape_index = -1;
+    hit.hit_pos = float3(0);
+    hit.b = float3(0);
+    hit.min_principal = float3(0);
+    hit.max_principal = float3(0);
+    hit.tri_vertices = uint3(0);
+    hit.is_sphere = true;
 
     for (int i = 0; i < scene.num_shapes; i++) {
         Shape shape = scene.shapes[i];
@@ -179,14 +181,14 @@ bool ray_intersects_shape_bvh(scene_info scene,
             if (t.x > EPSILON && (t.x < t.y || t.y < EPSILON)) t_intersect = t.x;
             else if (t.y > EPSILON && (t.y < t.x || t.x < EPSILON)) t_intersect = t.y;
 
-            if (t_intersect < output.t_min) {
-                output.t_min = t_intersect;
-                output.shape_index = i;
-                float3 normal = normalize(o_t + output.t_min * d_t - sphere.center);
+            if (t_intersect < hit.t_min) {
+                hit.t_min = t_intersect;
+                hit.shape_index = i;
+                float3 normal = normalize(o_t + hit.t_min * d_t - sphere.center);
                 float3x3 world_to_obj_3x3 = float3x3(shape.world_to_obj);
-                output.normal = normalize(mul(transpose(world_to_obj_3x3), normal));
+                hit.normal = normalize(mul(transpose(world_to_obj_3x3), normal));
                 found_shape = true;
-                output.hit_pos = xform_pt(shape.obj_to_world, o_t + output.t_min * d_t);
+                hit.hit_pos = xform_pt(shape.obj_to_world, o_t + hit.t_min * d_t);
             }
         }
         else if (shape.type == ShapeType.TriangleMesh) {
@@ -205,7 +207,7 @@ bool ray_intersects_shape_bvh(scene_info scene,
             while (bvh_index < end_index) {
                 cur_node = scene.bvh_nodes[bvh_index];
                 bool intersects = intersect_aabb(cur_node.bbox_min, cur_node.bbox_max,
-                                                 o_t, d_t, EPSILON, output.t_min);
+                                                 o_t, d_t, EPSILON, hit.t_min);
 
                 if (!intersects) {
                     // if we don't intersect, go to the node designated by this node's skip pointer
@@ -227,13 +229,13 @@ bool ray_intersects_shape_bvh(scene_info scene,
                         float3 p1 = scene.vertices[tri.y];
                         float3 p2 = scene.vertices[tri.z];
 
-                        if (!intersect_tri(p0, p1, p2, o_t, d_t, EPSILON, output.t_min, b, t)) continue;
+                        if (!intersect_tri(p0, p1, p2, o_t, d_t, EPSILON, hit.t_min, b, t)) continue;
                         t_intersect = t;
 
-                        if (t_intersect < output.t_min) {
-                            output.t_min = t_intersect;
-                            output.shape_index = i;
-                            output.b = b;
+                        if (t_intersect < hit.t_min) {
+                            hit.t_min = t_intersect;
+                            hit.shape_index = i;
+                            hit.b = b;
 
                             // Compute the triangle normal, then transform it
                             // from object space to world space.
@@ -245,9 +247,9 @@ bool ray_intersects_shape_bvh(scene_info scene,
                             float3 normal = normalize(b[0] * n0 + b[1] * n1 + b[2] * n2);
                             float3x3 world_to_obj_3x3 = float3x3(shape.world_to_obj);
                             float3x3 obj_to_world_3x3 = float3x3(shape.obj_to_world);
-                            output.normal = normalize(mul(transpose(world_to_obj_3x3), normal));
+                            hit.normal = normalize(mul(transpose(world_to_obj_3x3), normal));
                             found_shape = true;
-                            output.hit_pos = xform_pt(shape.obj_to_world, o_t + output.t_min * d_t);
+                            hit.hit_pos = xform_pt(shape.obj_to_world, o_t + hit.t_min * d_t);
 
                             // use barycentric coordinates to interpolate the
                             // minimum/maximum principals at this position
@@ -267,22 +269,23 @@ bool ray_intersects_shape_bvh(scene_info scene,
 
                             float3 min_vector = b[0] * m0 + b[1] * m1 + b[2] * m2;
                             min_vector = mul(obj_to_world_3x3, min_vector);
-                            output.min_principal = normalize(min_vector - dot(min_vector, output.normal) * output.normal);
+                            hit.min_principal = normalize(min_vector - dot(min_vector, hit.normal) * hit.normal);
 
                             float3 max_vector_obj = b[0] * x0 + b[1] * x1 + b[2] * x2;
                             float3 max_vector = mul(obj_to_world_3x3, max_vector_obj);
-                            output.max_principal = normalize(max_vector - dot(max_vector, output.normal) * output.normal);
+                            hit.max_principal = normalize(max_vector - dot(max_vector, hit.normal) * hit.normal);
 
-                            output.tri_vertices = tri;
+                            hit.tri_vertices = tri;
+                            hit.is_sphere = false;
                             
                             // we have everything we need to get the UV data, which is used
                             // on textured meshes to do texture sampling
                             if (scene.has_texture) {
 
-                                float2 uv0 = scene.vertex_uvs[output.tri_vertices[0]];
-                                float2 uv1 = scene.vertex_uvs[output.tri_vertices[1]];
-                                float2 uv2 = scene.vertex_uvs[output.tri_vertices[2]];
-                                output.uv = b[0] * uv0 + b[1] * uv1 + b[2] * uv2;
+                                float2 uv0 = scene.vertex_uvs[hit.tri_vertices[0]];
+                                float2 uv1 = scene.vertex_uvs[hit.tri_vertices[1]];
+                                float2 uv2 = scene.vertex_uvs[hit.tri_vertices[2]];
+                                hit.uv = b[0] * uv0 + b[1] * uv1 + b[2] * uv2;
 
                                 // to draw hatching lines, we want to convert the 
                                 // 3D principal curvature directions into the uv space, which is 2D
@@ -320,7 +323,7 @@ bool ray_intersects_shape_bvh(scene_info scene,
                                     dir_uv = normalize(proj);
                                     
                                 }
-                                output.max_principal_uv = dir_uv; 
+                                hit.max_principal_uv = dir_uv; 
                                 
 
                             }
@@ -343,7 +346,7 @@ float3 get_color_on_shape_bvh(scene_info scene,
     float3 b = hit.b;
     float2 uv = hit.uv;
     float3 Kd;
-    if (scene.has_texture) Kd = scene.Kd_texture.Sample(scene.Kd_sampler, uv).rgb;
+    if (scene.has_texture && !hit.is_sphere) Kd = scene.Kd_texture.Sample(scene.Kd_sampler, uv).rgb;
     else Kd = scene.shapes[hit.shape_index].Kd;
     
 
@@ -369,7 +372,7 @@ float3 get_color_on_shape_bvh(scene_info scene,
             // float3 Kd = scene.shapes[hit.shape_index].Kd;
 
             // CONFIG: set to true to use cel shading
-            bool use_cel_color = false;
+            bool use_cel_color = true;
             float3 light_color = normalize(light.intensity);
 
             if (use_cel_color) {
@@ -390,11 +393,11 @@ float3 get_color_on_shape_bvh(scene_info scene,
     if (scene.has_texture) {
         // CONFIG: Uncomment this line if you just want to see the texture with no hatching
         return color;
-        float lightness = dot(color, color);
+        float lightness = dot(color, float3(1)) / 3;
         // CONFIG: comment this line out if you wanna see the texture colors in addition to the hatching
         // but this looks weird with the Dolphin render
-        //color = float3(1); 
-        if (lightness < 0.4 || is_in_shadow) {
+        color = float3(1); 
+        if (!hit.is_sphere && (lightness < 0.4 || is_in_shadow)) {
             // apply hatching for shadowy parts
             // we also use the lightness a little bit, so that more of the
             // color data can be represented
@@ -407,6 +410,7 @@ float3 get_color_on_shape_bvh(scene_info scene,
 }
 
 float3 sample_hatching_texture(ray_intersect_output hit, scene_info scene, bool dark) {
+    
     float2 scaled_uv = hit.uv * 5; // scale it by an arbitrary amount if the lines are too big/small
 
     float2 dir_u = hit.max_principal_uv; // along max curvature
@@ -464,8 +468,8 @@ void outline(uint2 tid: SV_DispatchThreadID,
     uint width, height;
 
     int neighbor_offset = 1;
-    float depth_diff_threshold = 0.4;
-    float curvature_threshold = 0.25;
+    float depth_diff_threshold = 0.5; // lower value = more dark regions
+    float curvature_threshold = 0.1; // higher value = more dark regions
     image.GetDimensions(width, height);
     if (tid.x >= width || tid.y >= height) {
         return;
@@ -489,14 +493,13 @@ void outline(uint2 tid: SV_DispatchThreadID,
     draw_outline = true;
     if (draw_outline) image[tid] = float4(0, 0, 0, 1);
 
-    // image[tid] = float4(depth / 10, depth / 10, depth / 10, 1);
 }
 
 // this one checks suggestive contours
 bool check_curvature_buffer(RWStructuredBuffer<float> curvatureBuffer, float curvature_threshold, uint flat_position) {
     bool draw_outline = false;
     if (curvatureBuffer[flat_position] < curvature_threshold) draw_outline = true;
-    return false;
+    return draw_outline;
 }
 
 
