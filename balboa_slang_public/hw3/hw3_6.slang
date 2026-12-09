@@ -387,7 +387,7 @@ float3 get_color_on_shape_bvh(scene_info scene,
     color += ambient;
     if (scene.has_texture) {
         // CONFIG: Uncomment this line if you just want to see the texture with no hatching
-        // return color;
+        return color;
         float lightness = dot(color, color);
         // CONFIG: comment this line out if you wanna see the texture colors in addition to the hatching
         // but this looks weird with the Dolphin render
